@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v9.2 Ultra (Live ROI + Dual Detect)
+name: Build Play Together Fishing Bot v9.3.1 Fast (Fixed Reel Tap)
 
 on:
   push:
@@ -38,7 +38,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v9.2 Ultra
+      - name: Generate Android Project v9.3.1 Fast
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -59,7 +59,7 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = "PlayTogetherBotV92"
+          rootProject.name = "PlayTogetherBotV931"
           include ':app'
           EOF
 
@@ -87,11 +87,11 @@ jobs:
               compileSdk 34
 
               defaultConfig {
-                  applicationId "com.fishing.bot.v92"
+                  applicationId "com.fishing.bot.v931"
                   minSdk 26
                   targetSdk 34
-                  versionCode 92
-                  versionName "9.2-ULTRA"
+                  versionCode 94
+                  versionName "9.3.1-FAST"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -126,8 +126,8 @@ jobs:
 
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
-              <string name="app_name">FishBot v9.2 Ultra</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v9.2 Ultra (Live ROI + ONNX)</string>
+              <string name="app_name">FishBot v9.3.1 Fast</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v9.3.1 Fast</string>
           </resources>
           EOF
 
@@ -241,7 +241,7 @@ jobs:
                           val numBoxes = channels[0].size
                           if (channels.size > 4) {
                               for (i in 0 until numBoxes) {
-                                  val score = channels[4][i] // class 0 = bong_ca
+                                  val score = channels[4][i]
                                   if (score >= confThreshold) {
                                       val w = channels[2][i]
                                       val h = channels[3][i]
@@ -292,9 +292,9 @@ jobs:
               }
 
               fun tapHumanized(x: Float, y: Float) {
-                  val jitterX = Random.nextInt(-10, 11).toFloat()
-                  val jitterY = Random.nextInt(-10, 11).toFloat()
-                  val duration = Random.nextLong(50L, 105L)
+                  val jitterX = Random.nextInt(-8, 9).toFloat()
+                  val jitterY = Random.nextInt(-8, 9).toFloat()
+                  val duration = Random.nextLong(45L, 85L)
                   val tx = (x + jitterX).coerceAtLeast(5f)
                   val ty = (y + jitterY).coerceAtLeast(5f)
 
@@ -375,9 +375,9 @@ jobs:
               private val mainHandler = Handler(Looper.getMainLooper())
 
               @Volatile private var isRunning = false
-              @Volatile private var filterMode = 0 // 0=Tắt, 1=>Vừa (45px), 2=Chỉ to (75px)
+              @Volatile private var filterMode = 0
               @Volatile private var autoRepair = true
-              @Volatile private var spikeThreshold = 35
+              @Volatile private var spikeThreshold = 25
 
               private var screenW = 1280
               private var screenH = 720
@@ -400,9 +400,9 @@ jobs:
                       executor.execute {
                           try {
                               detector = YoloDetector(this)
-                              updateStatus("v9.2 Ultra sẵn sàng | ONNX OK")
+                              updateStatus("v9.3.1 sẵn sàng | ONNX OK")
                           } catch (e: Exception) {
-                              updateStatus("v9.2 sẵn sàng (Lỗi ONNX)")
+                              updateStatus("v9.3.1 sẵn sàng")
                           }
                       }
                   }
@@ -434,7 +434,7 @@ jobs:
 
                   imageReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV92",
+                      "FishBotV931",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       imageReader?.surface, null, null
@@ -443,17 +443,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v92"
+                  val channelId = "fish_bot_v931"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v9.2 Ultra", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v9.3.1 Fast", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v9.2 Ultra")
-                      .setContentText("Live ROI + ONNX + Tự Cất & Sửa Cần")
+                      .setContentTitle("FishBot v9.3.1 Fast")
+                      .setContentText("Baseline ROI + ONNX + Tự Giật/Cất & Sửa Cần")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(92, notif)
+                  startForeground(94, notif)
               }
 
               private fun overlayType(): Int =
@@ -462,66 +462,88 @@ jobs:
                   else
                       WindowManager.LayoutParams.TYPE_PHONE
 
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+              private fun compactBtn(label: String): Button = Button(this).apply {
+                  text = label
+                  textSize = 11f
+                  minHeight = 0
+                  minimumHeight = 0
+                  minWidth = 0
+                  minimumWidth = 0
+                  setPadding(dp(6), dp(5), dp(6), dp(5))
+                  layoutParams = LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT,
+                      LinearLayout.LayoutParams.WRAP_CONTENT
+                  ).apply { topMargin = dp(3) }
+              }
+
               private fun setupOverlays() {
                   panelView = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setBackgroundColor(Color.parseColor("#F5FFFFFF"))
-                      setPadding(14, 10, 14, 10)
+                      setBackgroundColor(Color.parseColor("#F2FFFFFF"))
+                      setPadding(dp(8), dp(6), dp(8), dp(6))
                   }
 
                   statusText = TextView(this).apply {
                       text = "Đang khởi tạo..."
                       setTextColor(Color.BLACK)
                       textSize = 11f
+                      maxLines = 2
                   }
 
-                  // Ô xem trước hình ảnh thực tế bot nhìn thấy trong khung đỏ !
                   previewImg = ImageView(this).apply {
-                      layoutParams = LinearLayout.LayoutParams(120, 120).apply {
+                      layoutParams = LinearLayout.LayoutParams(dp(68), dp(68)).apply {
                           gravity = Gravity.CENTER_HORIZONTAL
-                          topMargin = 6
-                          bottomMargin = 6
+                          topMargin = dp(4)
+                          bottomMargin = dp(4)
                       }
                       scaleType = ImageView.ScaleType.FIT_CENTER
                       setBackgroundColor(Color.LTGRAY)
                   }
 
-                  // Hàng chỉnh ngưỡng nhanh - / +
                   val threshRow = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_VERTICAL
+                      gravity = Gravity.CENTER
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      )
                   }
                   val btnMinus = Button(this).apply {
                       text = "-"
-                      textSize = 12f
-                      layoutParams = LinearLayout.LayoutParams(80, 80)
+                      textSize = 13f
+                      minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+                      setPadding(0, dp(2), 0, dp(2))
+                      layoutParams = LinearLayout.LayoutParams(dp(34), dp(30))
                       setOnClickListener {
-                          spikeThreshold = (spikeThreshold - 5).coerceAtLeast(10)
-                          threshText.text = "Ngưỡng: $spikeThreshold"
+                          spikeThreshold = (spikeThreshold - 5).coerceAtLeast(5)
+                          threshText.text = "Ng: $spikeThreshold"
                       }
                   }
                   threshText = TextView(this).apply {
-                      text = "Ngưỡng: $spikeThreshold"
+                      text = "Ng: $spikeThreshold"
                       setTextColor(Color.BLACK)
                       textSize = 11f
-                      setPadding(8, 0, 8, 0)
+                      gravity = Gravity.CENTER
+                      layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                   }
                   val btnPlus = Button(this).apply {
                       text = "+"
-                      textSize = 12f
-                      layoutParams = LinearLayout.LayoutParams(80, 80)
+                      textSize = 13f
+                      minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+                      setPadding(0, dp(2), 0, dp(2))
+                      layoutParams = LinearLayout.LayoutParams(dp(34), dp(30))
                       setOnClickListener {
-                          spikeThreshold = (spikeThreshold + 5).coerceAtMost(200)
-                          threshText.text = "Ngưỡng: $spikeThreshold"
+                          spikeThreshold = (spikeThreshold + 5).coerceAtMost(150)
+                          threshText.text = "Ng: $spikeThreshold"
                       }
                   }
                   threshRow.addView(btnMinus)
                   threshRow.addView(threshText)
                   threshRow.addView(btnPlus)
 
-                  toggleBtn = Button(this).apply {
-                      text = "▶ BẮT ĐẦU"
-                      textSize = 12f
+                  toggleBtn = compactBtn("▶ BẮT ĐẦU").apply {
                       setOnClickListener {
                           isRunning = !isRunning
                           text = if (isRunning) "⏹ DỪNG" else "▶ BẮT ĐẦU"
@@ -533,32 +555,26 @@ jobs:
                       }
                   }
 
-                  filterBtn = Button(this).apply {
-                      text = "LỌC BÓNG: TẮT"
-                      textSize = 11f
+                  filterBtn = compactBtn("LỌC: TẮT").apply {
                       setOnClickListener {
                           filterMode = (filterMode + 1) % 3
                           text = when (filterMode) {
-                              1 -> "LỌC BÓNG: >VỪA"
-                              2 -> "LỌC BÓNG: CHỈ TO"
-                              else -> "LỌC BÓNG: TẮT"
+                              1 -> "LỌC: >VỪA"
+                              2 -> "LỌC: CHỈ TO"
+                              else -> "LỌC: TẮT"
                           }
                       }
                   }
 
-                  repairBtn = Button(this).apply {
-                      text = "TỰ SỬA: BẬT"
-                      textSize = 11f
+                  repairBtn = compactBtn("SỬA: BẬT").apply {
                       setOnClickListener {
                           autoRepair = !autoRepair
-                          text = if (autoRepair) "TỰ SỬA: BẬT" else "TỰ SỬA: TẮT"
+                          text = if (autoRepair) "SỬA: BẬT" else "SỬA: TẮT"
                           repairDot.visibility = if (autoRepair) View.VISIBLE else View.GONE
                       }
                   }
 
-                  val closeBtn = Button(this).apply {
-                      text = "✕ THOÁT"
-                      textSize = 11f
+                  val closeBtn = compactBtn("✕ THOÁT").apply {
                       setOnClickListener { stopSelf() }
                   }
 
@@ -571,20 +587,19 @@ jobs:
                   panelView.addView(closeBtn)
 
                   val panelParams = WindowManager.LayoutParams(
-                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      dp(150),
                       WindowManager.LayoutParams.WRAP_CONTENT,
                       overlayType(),
                       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                       PixelFormat.TRANSLUCENT
                   ).apply {
                       gravity = Gravity.TOP or Gravity.START
-                      x = 16
-                      y = 30
+                      x = dp(8)
+                      y = dp(10)
                   }
                   makeDraggable(panelView, panelParams)
                   windowManager.addView(panelView, panelParams)
 
-                  // Ô vuông ROI đặt trên đầu nhân vật (quét dấu !)
                   roiBox = TextView(this).apply {
                       text = "!"
                       gravity = Gravity.TOP or Gravity.START
@@ -609,7 +624,6 @@ jobs:
                   makeDraggable(roiBox, roiParams)
                   windowManager.addView(roiBox, roiParams)
 
-                  // Chấm tròn nút CÂU / GIẬT
                   castDot = createDot("CÂU", Color.parseColor("#CC1E88E5"))
                   castParams = WindowManager.LayoutParams(
                       105, 105,
@@ -618,14 +632,13 @@ jobs:
                       PixelFormat.TRANSLUCENT
                   ).apply {
                       gravity = Gravity.TOP or Gravity.START
-                      x = (screenW * 0.82f).toInt()
-                      y = (screenH * 0.72f).toInt()
+                      x = (screenW * 0.80f).toInt()
+                      y = (screenH * 0.58f).toInt()
                   }
                   makeDraggable(castDot, castParams)
                   windowManager.addView(castDot, castParams)
 
-                  // Chấm tròn nút CẤT CÁ
-                  collectDot = createDot("CẤT", Color.parseColor("#CC43A047"))
+                  collectDot = createDot("GIẬT/CẤT", Color.parseColor("#CC43A047"))
                   collectParams = WindowManager.LayoutParams(
                       105, 105,
                       overlayType(),
@@ -633,13 +646,12 @@ jobs:
                       PixelFormat.TRANSLUCENT
                   ).apply {
                       gravity = Gravity.TOP or Gravity.START
-                      x = (screenW * 0.65f).toInt()
-                      y = (screenH * 0.72f).toInt()
+                      x = (screenW * 0.88f).toInt()
+                      y = (screenH * 0.76f).toInt()
                   }
                   makeDraggable(collectDot, collectParams)
                   windowManager.addView(collectDot, collectParams)
 
-                  // Chấm tròn nút SỬA CẦN
                   repairDot = createDot("SỬA", Color.parseColor("#CCFB8C00"))
                   repairParams = WindowManager.LayoutParams(
                       105, 105,
@@ -659,7 +671,7 @@ jobs:
                   text = label
                   gravity = Gravity.CENTER
                   setTextColor(Color.WHITE)
-                  textSize = 12f
+                  textSize = 10f
                   background = GradientDrawable().apply {
                       shape = GradientDrawable.OVAL
                       setColor(color)
@@ -729,7 +741,6 @@ jobs:
                   }
               }
 
-              // Cắt đúng lòng ô đỏ ! (tránh viền đỏ 10px)
               private fun cropRoi(bmp: Bitmap): Bitmap? {
                   val loc = IntArray(2)
                   roiBox.getLocationOnScreen(loc)
@@ -756,7 +767,7 @@ jobs:
                   executor.execute {
                       var state = BotState.CASTING
                       var stateStartTime = System.currentTimeMillis()
-                      var prevLuma: IntArray? = null
+                      var bgLuma: FloatArray? = null
                       var lastAiCheck = 0L
                       var lastPreviewUpdate = 0L
                       var smallShadowStrikes = 0
@@ -764,7 +775,7 @@ jobs:
                       while (isRunning) {
                           try {
                               if (ensureDisplayMatchesScreen()) {
-                                  prevLuma = null
+                                  bgLuma = null
                                   Thread.sleep(150)
                                   continue
                               }
@@ -772,10 +783,10 @@ jobs:
                               val now = System.currentTimeMillis()
                               when (state) {
                                   BotState.CASTING -> {
-                                      updateStatus("Quăng cần... (Đã câu: $catchCount)")
+                                      updateStatus("Quăng cần... (#$catchCount)")
                                       tapDotCenter(castDot)
-                                      Thread.sleep(Random.nextLong(2300L, 2800L))
-                                      prevLuma = null
+                                      Thread.sleep(Random.nextLong(1200L, 1500L))
+                                      bgLuma = null
                                       smallShadowStrikes = 0
                                       lastAiCheck = System.currentTimeMillis()
                                       stateStartTime = System.currentTimeMillis()
@@ -797,47 +808,44 @@ jobs:
                                               val pixels = IntArray(rw * rh)
                                               roi.getPixels(pixels, 0, rw, 0, 0, rw, rh)
 
-                                              val currLuma = IntArray(pixels.size)
-                                              var spikeCount = 0
+                                              if (bgLuma == null || bgLuma!!.size != pixels.size) {
+                                                  bgLuma = FloatArray(pixels.size) { i ->
+                                                      val p = pixels[i]
+                                                      (((p shr 16) and 0xFF) * 3 + ((p shr 8) and 0xFF) * 6 + (p and 0xFF)) / 10f
+                                                  }
+                                              }
 
+                                              var popPixels = 0
                                               for (i in pixels.indices) {
                                                   val p = pixels[i]
                                                   val r = (p shr 16) and 0xFF
                                                   val g = (p shr 8) and 0xFF
                                                   val b = p and 0xFF
-                                                  val luma = (r * 3 + g * 6 + b) / 10
-                                                  currLuma[i] = luma
+                                                  val luma = (r * 3 + g * 6 + b) / 10f
+                                                  val diff = luma - bgLuma!![i]
 
-                                                  if (prevLuma != null && prevLuma!!.size == currLuma.size) {
-                                                      val diff = luma - prevLuma!![i]
-                                                      // Phát hiện pixel bật sáng đột ngột (dấu ! trắng/vàng/đỏ xuất hiện)
-                                                      val isVividPop = (r > 210 && g < 120 && b < 120 && diff > 25)
-                                                      val isBrightPop = (luma > 200 && diff > 45)
-                                                      if (isBrightPop || isVividPop) {
-                                                          spikeCount++
-                                                      }
+                                                  if (diff > 32f && luma > 135f) {
+                                                      popPixels++
+                                                  } else {
+                                                      bgLuma!![i] = bgLuma!![i] * 0.96f + luma * 0.04f
                                                   }
                                               }
 
-                                              // Cập nhật ảnh xem trước mỗi 250ms để user nhìn thấy bot đang soi gì
-                                              if (now - lastPreviewUpdate > 250L) {
+                                              if (now - lastPreviewUpdate > 200L) {
                                                   lastPreviewUpdate = now
                                                   val previewCopy = roi.copy(Bitmap.Config.ARGB_8888, false)
                                                   mainHandler.post { previewImg.setImageBitmap(previewCopy) }
                                               }
                                               roi.recycle()
 
-                                              val score = spikeCount / 4 // chuẩn hóa về thang 0..200+
-                                              prevLuma = currLuma
-
+                                              val score = popPixels / 5
                                               if (score >= spikeThreshold) {
                                                   bmp.recycle()
-                                                  updateStatus("BẮT ĐƯỢC ! (S=$score) -> GIẬT!")
+                                                  updateStatus("THẤY ! (S=$score) -> GIẬT!")
                                                   state = BotState.REELING
                                                   continue
                                               }
 
-                                              // Lọc bóng cá bằng ONNX mỗi 1.2 giây
                                               if (filterMode > 0 && detector != null && now - lastAiCheck > 1200L) {
                                                   lastAiCheck = now
                                                   val fish = detector?.detectBestFish(bmp, 0.30f)
@@ -845,59 +853,58 @@ jobs:
                                                       val minSize = if (filterMode == 1) 45f else 75f
                                                       if (fish.sizePx < minSize) {
                                                           smallShadowStrikes++
-                                                          updateStatus("Bóng nhỏ (${fish.sizePx.toInt()}px) [$smallShadowStrikes/2]")
+                                                          updateStatus("Bóng nhỏ (${fish.sizePx.toInt()}) [$smallShadowStrikes/2]")
                                                           if (smallShadowStrikes >= 2) {
                                                               bmp.recycle()
-                                                              updateStatus("Bỏ bóng nhỏ -> Quăng lại!")
-                                                              tapDotCenter(castDot)
-                                                              Thread.sleep(1500)
+                                                              tapDotCenter(collectDot)
+                                                              Thread.sleep(1000)
                                                               state = BotState.CASTING
                                                               continue
                                                           }
                                                       } else {
                                                           smallShadowStrikes = 0
-                                                          updateStatus("Bóng đạt (${fish.sizePx.toInt()}px) | S=$score")
+                                                          updateStatus("Bóng đạt | S=$score/$spikeThreshold")
                                                       }
                                                   } else {
-                                                      updateStatus("Đang rình ! | S=$score / $spikeThreshold")
+                                                      updateStatus("Rình ! | S=$score/$spikeThreshold")
                                                   }
                                               } else if (filterMode == 0) {
-                                                  updateStatus("Đang rình ! | S=$score / $spikeThreshold")
+                                                  updateStatus("Rình ! | S=$score/$spikeThreshold")
                                               }
                                           }
                                           bmp.recycle()
                                       }
-                                      Thread.sleep(45)
+                                      Thread.sleep(40)
                                   }
 
                                   BotState.REELING -> {
-                                      Thread.sleep(Random.nextLong(80L, 160L))
-                                      tapDotCenter(castDot)
-                                      Thread.sleep(Random.nextLong(3600L, 4300L))
+                                      Thread.sleep(Random.nextLong(60L, 120L))
+                                      tapDotCenter(collectDot)
+                                      Thread.sleep(Random.nextLong(2200L, 2600L))
                                       state = BotState.COLLECTING
                                   }
 
                                   BotState.COLLECTING -> {
-                                      updateStatus("Cất cá vào túi...")
+                                      updateStatus("Cất cá...")
                                       tapDotCenter(collectDot)
-                                      Thread.sleep(Random.nextLong(1100L, 1400L))
+                                      Thread.sleep(Random.nextLong(600L, 800L))
                                       tapDotCenter(collectDot)
                                       catchCount++
-                                      Thread.sleep(Random.nextLong(900L, 1300L))
+                                      Thread.sleep(Random.nextLong(400L, 600L))
 
-                                      if (catchCount % 20 == 0) {
-                                          updateStatus("Nghỉ nhịp tự nhiên 4s...")
-                                          Thread.sleep(Random.nextLong(3500L, 5500L))
+                                      if (catchCount % 25 == 0) {
+                                          updateStatus("Nghỉ nhịp 3s...")
+                                          Thread.sleep(Random.nextLong(2500L, 4000L))
                                       }
                                       state = BotState.CASTING
                                   }
 
                                   BotState.REPAIRING -> {
-                                      updateStatus("Watchdog 45s -> Thử bấm SỬA CẦN...")
+                                      updateStatus("Watchdog -> Sửa cần...")
                                       tapDotCenter(repairDot)
-                                      Thread.sleep(Random.nextLong(1300L, 1700L))
+                                      Thread.sleep(Random.nextLong(1000L, 1300L))
                                       tapDotCenter(collectDot)
-                                      Thread.sleep(Random.nextLong(1200L, 1600L))
+                                      Thread.sleep(Random.nextLong(900L, 1200L))
                                       state = BotState.CASTING
                                   }
 
@@ -908,7 +915,7 @@ jobs:
                               Thread.sleep(500)
                           }
                       }
-                      updateStatus("Đã dừng (Tổng: $catchCount)")
+                      updateStatus("Đã dừng (#$catchCount)")
                   }
               }
 
@@ -964,13 +971,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v9.2 Ultra (Live ROI)"
+                      text = "FishBot v9.3.1 Fast"
                       textSize = 20f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "Cấp đủ 2 quyền, bấm Bước 3 rồi vào Play Together kéo 4 điểm (!, CÂU, CẤT, SỬA). Nhìn ô ảnh xem trước trên bảng để chắc chắn ô ! đang soi đúng trên đầu nhân vật."
+                      text = "Đặt CÂU (xanh dương) ở nút thả cần, GIẬT/CẤT (xanh lá) đè lên nút giật cá góc dưới phải, và ô đỏ (!) trên đầu nhân vật."
                       textSize = 13f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 16, 0, 24)
@@ -988,14 +995,14 @@ jobs:
                   }
 
                   val btnAccess = Button(this).apply {
-                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v9.2 Ultra)"
+                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v9.3.1 Fast)"
                       setOnClickListener {
                           startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                       }
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "3. Khởi động Bảng điều khiển v9.2 Ultra"
+                      text = "3. Khởi động Bảng điều khiển v9.3.1 Fast"
                       setOnClickListener {
                           if (!Settings.canDrawOverlays(this@MainActivity)) {
                               Toast.makeText(this@MainActivity, "Hãy cấp quyền ở Bước 1 trước!", Toast.LENGTH_SHORT).show()
@@ -1037,8 +1044,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v9.2 Ultra
+      - name: Upload APK v9.3.1 Fast
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v9.2-ULTRA
+          name: PlayTogether-FishBot-v9.3.1-FAST
           path: app/build/outputs/apk/debug/app-debug.apk
