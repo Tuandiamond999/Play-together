@@ -1,0 +1,961 @@
+name: Build AutoFish v2 APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate Android Project Files
+        run: |
+          mkdir -p app/src/main/java/com/example/autofish
+          mkdir -p app/src/main/res/xml
+
+          cat << 'EOF' > settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "AutoFishHelper"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > build.gradle
+          plugins {
+              id 'com.android.application' version '8.2.2' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.22' apply false
+          }
+          EOF
+
+          cat << 'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+
+          android {
+              namespace 'com.example.autofish'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "com.example.autofish"
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 2
+                  versionName "2.0"
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.core:core-ktx:1.12.0'
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+              implementation 'com.google.android.material:material:1.11.0'
+              implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+              <application
+                  android:allowBackup="true"
+                  android:label="AutoFish &amp; Filter v2"
+                  android:theme="@style/Theme.MaterialComponents.Light.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".AutoClickService"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_service_config" />
+                  </service>
+
+                  <service
+                      android:name=".ScreenMonitorService"
+                      android:foregroundServiceType="mediaProjection"
+                      android:exported="false" />
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/xml/accessibility_service_config.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:canPerformGestures="true"
+              android:notificationTimeout="100" />
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/autofish/AutoClickService.kt
+          package com.example.autofish
+
+          import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.GestureDescription
+          import android.graphics.Path
+          import android.view.accessibility.AccessibilityEvent
+          import kotlin.random.Random
+
+          class AutoClickService : AccessibilityService() {
+
+              companion object {
+                  var instance: AutoClickService? = null
+              }
+
+              override fun onServiceConnected() {
+                  super.onServiceConnected()
+                  instance = this
+              }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+              override fun onInterrupt() {}
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  instance = null
+              }
+
+              fun humanTap(x: Float, y: Float) {
+                  val offsetX = Random.nextInt(-6, 7).toFloat()
+                  val offsetY = Random.nextInt(-6, 7).toFloat()
+                  val duration = Random.nextLong(45L, 95L)
+
+                  val path = Path().apply {
+                      moveTo(x + offsetX, y + offsetY)
+                  }
+
+                  val gesture = GestureDescription.Builder()
+                      .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
+                      .build()
+
+                  dispatchGesture(gesture, null, null)
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/autofish/FishDetector.kt
+          package com.example.autofish
+
+          import android.graphics.Bitmap
+          import android.graphics.Color
+          import android.graphics.Rect
+          import kotlinx.coroutines.*
+          import kotlin.random.Random
+
+          class FishDetector(
+              private val getScreenshot: () -> Bitmap?,
+              private val fishBtnPos: () -> Pair<Float, Float>,
+              private val storeBtnPos: () -> Pair<Float, Float>,
+              private val exclamationBox: () -> Rect,
+              private val shadowBox: () -> Rect,
+              private val onStatusUpdate: (String) -> Unit
+          ) {
+              private var job: Job? = null
+              @Volatile private var isRunning = false
+              @Volatile var minShadowLevel: Int = 0
+
+              private val shadowThresholds = floatArrayOf(
+                  0.00f, 0.05f, 0.10f, 0.16f, 0.23f, 0.32f, 0.42f
+              )
+
+              fun start() {
+                  if (isRunning) return
+                  isRunning = true
+                  job = CoroutineScope(Dispatchers.Default).launch {
+                      while (isActive && isRunning) {
+                          onStatusUpdate("Đang quăng cần...")
+                          val (castX, castY) = fishBtnPos()
+                          AutoClickService.instance?.humanTap(castX, castY)
+                          delay(Random.nextLong(1800L, 2200L))
+
+                          var waterBaseLuma = 120f
+                          if (minShadowLevel > 0) {
+                              val baseFrame = getScreenshot()
+                              if (baseFrame != null) {
+                                  try {
+                                      waterBaseLuma = computeAverageLuma(baseFrame, shadowBox())
+                                  } finally {
+                                      baseFrame.recycle()
+                                  }
+                              }
+                          }
+
+                          val startTime = System.currentTimeMillis()
+                          var biteDetected = false
+                          var skippedSmallFish = false
+                          var shadowApproved = (minShadowLevel == 0)
+
+                          var shadowDetectStart = 0L
+                          var peakShadowRatio = 0f
+
+                          onStatusUpdate(
+                              if (minShadowLevel == 0) "Đang chờ dấu !..."
+                              else "Đang dò bóng (Lọc >= B$minShadowLevel)..."
+                          )
+
+                          while (isActive && isRunning && (System.currentTimeMillis() - startTime < 35_000L)) {
+                              val frame = getScreenshot()
+                              if (frame != null) {
+                                  try {
+                                      if (shadowApproved && hasExclamationMark(frame, exclamationBox())) {
+                                          biteDetected = true
+                                          break
+                                      }
+
+                                      if (!shadowApproved && minShadowLevel > 0) {
+                                          val ratio = measureShadowRatio(frame, shadowBox(), waterBaseLuma)
+                                          val percent = (ratio * 100).toInt()
+
+                                          if (ratio >= 0.035f) {
+                                              if (shadowDetectStart == 0L) {
+                                                  shadowDetectStart = System.currentTimeMillis()
+                                                  peakShadowRatio = ratio
+                                              } else if (ratio > peakShadowRatio) {
+                                                  peakShadowRatio = ratio
+                                              }
+
+                                              if (System.currentTimeMillis() - shadowDetectStart >= 700L) {
+                                                  val required = shadowThresholds[minShadowLevel.coerceIn(0, 6)]
+                                                  val peakPercent = (peakShadowRatio * 100).toInt()
+
+                                                  if (peakShadowRatio < required) {
+                                                      onStatusUpdate("Bóng $peakPercent% (Nhỏ) -> Bỏ qua!")
+                                                      skippedSmallFish = true
+                                                      break
+                                                  } else {
+                                                      shadowApproved = true
+                                                      onStatusUpdate("Bóng $peakPercent% (Đạt) -> Chờ !...")
+                                                  }
+                                              } else {
+                                                  onStatusUpdate("Đang đo bóng: $percent%...")
+                                              }
+                                          }
+                                      }
+                                  } finally {
+                                      frame.recycle()
+                                  }
+                              }
+                              delay(65L)
+                          }
+
+                          if (!isRunning) break
+
+                          if (skippedSmallFish) {
+                              val (cancelX, cancelY) = fishBtnPos()
+                              AutoClickService.instance?.humanTap(cancelX, cancelY)
+                              delay(Random.nextLong(1200L, 1600L))
+                              continue
+                          }
+
+                          if (biteDetected) {
+                              onStatusUpdate("Cá cắn câu! Đang giật...")
+                              delay(Random.nextLong(140L, 340L))
+                              val (pullX, pullY) = fishBtnPos()
+                              AutoClickService.instance?.humanTap(pullX, pullY)
+
+                              delay(Random.nextLong(3800L, 4600L))
+
+                              onStatusUpdate("Đang cất cá...")
+                              val (storeX, storeY) = storeBtnPos()
+                              AutoClickService.instance?.humanTap(storeX, storeY)
+                              delay(Random.nextLong(1200L, 1700L))
+                          } else {
+                              onStatusUpdate("Hết giờ chờ, quăng lại...")
+                              delay(800L)
+                          }
+                      }
+                      onStatusUpdate("Đã dừng")
+                  }
+              }
+
+              fun stop() {
+                  isRunning = false
+                  job?.cancel()
+                  onStatusUpdate("Đã dừng")
+              }
+
+              private fun computeAverageLuma(bitmap: Bitmap, rect: Rect): Float {
+                  val left = (rect.left + 8).coerceIn(0, bitmap.width - 1)
+                  val top = (rect.top + 8).coerceIn(0, bitmap.height - 1)
+                  val right = (rect.right - 8).coerceIn(left + 1, bitmap.width)
+                  val bottom = (rect.bottom - 8).coerceIn(top + 1, bitmap.height)
+
+                  var sumLuma = 0f
+                  var count = 0
+                  for (y in top until bottom step 4) {
+                      for (x in left until right step 4) {
+                          val p = bitmap.getPixel(x, y)
+                          sumLuma += 0.299f * Color.red(p) + 0.587f * Color.green(p) + 0.114f * Color.blue(p)
+                          count++
+                      }
+                  }
+                  return if (count > 0) sumLuma / count else 120f
+              }
+
+              private fun measureShadowRatio(bitmap: Bitmap, rect: Rect, baseLuma: Float): Float {
+                  val left = (rect.left + 8).coerceIn(0, bitmap.width - 1)
+                  val top = (rect.top + 8).coerceIn(0, bitmap.height - 1)
+                  val right = (rect.right - 8).coerceIn(left + 1, bitmap.width)
+                  val bottom = (rect.bottom - 8).coerceIn(top + 1, bitmap.height)
+
+                  var darkPixels = 0
+                  var totalPixels = 0
+                  val darkCutoff = (baseLuma - 26f).coerceAtLeast(15f)
+
+                  for (y in top until bottom step 3) {
+                      for (x in left until right step 3) {
+                          val p = bitmap.getPixel(x, y)
+                          val luma = 0.299f * Color.red(p) + 0.587f * Color.green(p) + 0.114f * Color.blue(p)
+                          if (luma < darkCutoff) darkPixels++
+                          totalPixels++
+                      }
+                  }
+                  return if (totalPixels > 0) darkPixels.toFloat() / totalPixels else 0f
+              }
+
+              private fun hasExclamationMark(bitmap: Bitmap, rect: Rect): Boolean {
+                  val left = (rect.left + 8).coerceIn(0, bitmap.width - 1)
+                  val top = (rect.top + 8).coerceIn(0, bitmap.height - 1)
+                  val right = (rect.right - 8).coerceIn(left + 1, bitmap.width)
+                  val bottom = (rect.bottom - 8).coerceIn(top + 1, bitmap.height)
+
+                  var whitePixels = 0
+                  var totalPixels = 0
+                  for (y in top until bottom step 2) {
+                      for (x in left until right step 2) {
+                          val p = bitmap.getPixel(x, y)
+                          if (Color.red(p) > 235 && Color.green(p) > 235 && Color.blue(p) > 235) {
+                              whitePixels++
+                          }
+                          totalPixels++
+                      }
+                  }
+                  if (totalPixels == 0) return false
+                  val ratio = whitePixels.toFloat() / totalPixels
+                  return ratio in 0.07f..0.42f
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/autofish/ScreenMonitorService.kt
+          package com.example.autofish
+
+          import android.app.*
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.graphics.*
+          import android.graphics.drawable.GradientDrawable
+          import android.hardware.display.DisplayManager
+          import android.hardware.display.VirtualDisplay
+          import android.media.ImageReader
+          import android.media.projection.MediaProjection
+          import android.media.projection.MediaProjectionManager
+          import android.os.*
+          import android.util.DisplayMetrics
+          import android.view.*
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import androidx.core.app.NotificationCompat
+
+          class ScreenMonitorService : Service() {
+
+              private lateinit var windowManager: WindowManager
+              private val mainHandler = Handler(Looper.getMainLooper())
+              private var mediaProjection: MediaProjection? = null
+              private var virtualDisplay: VirtualDisplay? = null
+              private var imageReader: ImageReader? = null
+
+              private var screenWidth = 1080
+              private var screenHeight = 2400
+              private var screenDensity = 320
+
+              private var controlPanel: LinearLayout? = null
+              private lateinit var startStopBtn: Button
+              private lateinit var filterLabel: TextView
+              private lateinit var statusText: TextView
+
+              private var exclamationBoxView: View? = null
+              private var shadowBoxView: View? = null
+              private var castTargetView: TextView? = null
+              private var storeTargetView: TextView? = null
+
+              private var fishDetector: FishDetector? = null
+              private var isAutoRunning = false
+              private var currentFilterLevel = 4
+
+              private val projectionCallback = object : MediaProjection.Callback() {
+                  override fun onStop() {
+                      stopSelf()
+                  }
+              }
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              override fun onCreate() {
+                  super.onCreate()
+                  windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                  updateScreenMetrics()
+                  createNotificationChannel()
+              }
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  val notification = NotificationCompat.Builder(this, "autofish_channel")
+                      .setContentTitle("AutoFish & Filter v2 đang chạy")
+                      .setContentText("Bảng điều khiển nổi đang hiển thị")
+                      .setSmallIcon(android.R.drawable.ic_menu_compass)
+                      .build()
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                      startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                  } else {
+                      startForeground(1, notification)
+                  }
+
+                  val resultCode = intent?.getIntExtra("RESULT_CODE", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
+                  val data = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      intent?.getParcelableExtra("DATA", Intent::class.java)
+                  } else {
+                      @Suppress("DEPRECATION")
+                      intent?.getParcelableExtra("DATA")
+                  }
+
+                  if (data != null && mediaProjection == null) {
+                      val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                      mediaProjection = manager.getMediaProjection(resultCode, data)
+                      mediaProjection?.registerCallback(projectionCallback, mainHandler)
+                      setupVirtualDisplay()
+                      setupFloatingViews()
+                      setupDetector()
+                  }
+
+                  return START_NOT_STICKY
+              }
+
+              private fun updateScreenMetrics() {
+                  val metrics = DisplayMetrics()
+                  @Suppress("DEPRECATION")
+                  windowManager.defaultDisplay.getRealMetrics(metrics)
+                  screenWidth = metrics.widthPixels
+                  screenHeight = metrics.heightPixels
+                  screenDensity = metrics.densityDpi
+              }
+
+              private fun setupVirtualDisplay() {
+                  imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
+                  virtualDisplay = mediaProjection?.createVirtualDisplay(
+                      "AutoFishCapture",
+                      screenWidth, screenHeight, screenDensity,
+                      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                      imageReader?.surface, null, null
+                  )
+              }
+
+              private fun captureLatestFrame(): Bitmap? {
+                  val image = imageReader?.acquireLatestImage() ?: return null
+                  return try {
+                      val planes = image.planes
+                      val buffer = planes[0].buffer
+                      val pixelStride = planes[0].pixelStride
+                      val rowStride = planes[0].rowStride
+                      val rowPadding = rowStride - pixelStride * screenWidth
+
+                      val padded = Bitmap.createBitmap(
+                          screenWidth + rowPadding / pixelStride,
+                          screenHeight,
+                          Bitmap.Config.ARGB_8888
+                      )
+                      padded.copyPixelsFromBuffer(buffer)
+                      if (rowPadding == 0) {
+                          padded
+                      } else {
+                          val cropped = Bitmap.createBitmap(padded, 0, 0, screenWidth, screenHeight)
+                          padded.recycle()
+                          cropped
+                      }
+                  } catch (e: Exception) {
+                      null
+                  } finally {
+                      image.close()
+                  }
+              }
+
+              private fun setupFloatingViews() {
+                  exclamationBoxView = View(this).apply {
+                      background = GradientDrawable().apply {
+                          setColor(Color.TRANSPARENT)
+                          setStroke(5, Color.RED)
+                      }
+                  }
+                  addDraggableView(exclamationBoxView!!, 130, 130, screenWidth / 2 - 65, (screenHeight * 0.25).toInt())
+
+                  shadowBoxView = View(this).apply {
+                      background = GradientDrawable().apply {
+                          setColor(Color.TRANSPARENT)
+                          setStroke(5, Color.CYAN)
+                      }
+                  }
+                  addDraggableView(shadowBoxView!!, 220, 220, screenWidth / 2 - 110, (screenHeight * 0.48).toInt())
+
+                  castTargetView = createTargetBadge("CÂU", Color.parseColor("#CC007AFF"))
+                  addDraggableView(castTargetView!!, 110, 110, (screenWidth * 0.82).toInt(), (screenHeight * 0.68).toInt())
+
+                  storeTargetView = createTargetBadge("CẤT", Color.parseColor("#CC34C759"))
+                  addDraggableView(storeTargetView!!, 110, 110, (screenWidth * 0.65).toInt(), (screenHeight * 0.80).toInt())
+
+                  setupControlPanel()
+              }
+
+              private fun setupControlPanel() {
+                  val panel = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(16, 12, 16, 12)
+                      background = GradientDrawable().apply {
+                          setColor(Color.parseColor("#EEFFFFFF"))
+                          cornerRadius = 24f
+                          setStroke(3, Color.parseColor("#CCCCCC"))
+                      }
+                  }
+                  controlPanel = panel
+
+                  val topRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                  }
+
+                  val dragHandle = TextView(this).apply {
+                      text = " ☰ "
+                      textSize = 18f
+                      setTextColor(Color.DKGRAY)
+                      setPadding(4, 0, 8, 0)
+                  }
+
+                  startStopBtn = Button(this).apply {
+                      text = "▶ CHẠY"
+                      textSize = 11f
+                      setTextColor(Color.WHITE)
+                      setBackgroundColor(Color.parseColor("#1A73E8"))
+                      setPadding(18, 8, 18, 8)
+                      minWidth = 0
+                      minimumWidth = 0
+                      minHeight = 0
+                      minimumHeight = 0
+                      setOnClickListener {
+                          isAutoRunning = !isAutoRunning
+                          if (isAutoRunning) {
+                              text = "⏹ DỪNG"
+                              setBackgroundColor(Color.parseColor("#D93025"))
+                              fishDetector?.minShadowLevel = currentFilterLevel
+                              fishDetector?.start()
+                          } else {
+                              text = "▶ CHẠY"
+                              setBackgroundColor(Color.parseColor("#1A73E8"))
+                              fishDetector?.stop()
+                          }
+                      }
+                  }
+
+                  val minusBtn = createSmallBtn(" - ") {
+                      if (currentFilterLevel > 0) {
+                          currentFilterLevel--
+                          updateFilterUI()
+                      }
+                  }
+
+                  filterLabel = TextView(this).apply {
+                      text = " Bóng >= 4 "
+                      textSize = 12f
+                      setTypeface(null, Typeface.BOLD)
+                      setTextColor(Color.BLACK)
+                  }
+
+                  val plusBtn = createSmallBtn(" + ") {
+                      if (currentFilterLevel < 6) {
+                          currentFilterLevel++
+                          updateFilterUI()
+                      }
+                  }
+
+                  val closeBtn = createSmallBtn(" ✕ ") {
+                      stopSelf()
+                  }.apply {
+                      setTextColor(Color.parseColor("#D93025"))
+                  }
+
+                  topRow.addView(dragHandle)
+                  topRow.addView(startStopBtn)
+                  topRow.addView(minusBtn)
+                  topRow.addView(filterLabel)
+                  topRow.addView(plusBtn)
+                  topRow.addView(closeBtn)
+
+                  statusText = TextView(this).apply {
+                      text = "Đỏ: Dấu ! | Xanh: Phao cá"
+                      textSize = 11f
+                      setTextColor(Color.parseColor("#444444"))
+                      setPadding(8, 6, 8, 2)
+                  }
+
+                  panel.addView(topRow)
+                  panel.addView(statusText)
+
+                  val params = createOverlayParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      40, 100
+                  )
+                  attachDragListener(dragHandle, panel, params)
+                  attachDragListener(statusText, panel, params)
+                  windowManager.addView(panel, params)
+              }
+
+              private fun updateFilterUI() {
+                  filterLabel.text = if (currentFilterLevel == 0) " Bắt hết " else " Bóng >= $currentFilterLevel "
+                  fishDetector?.minShadowLevel = currentFilterLevel
+              }
+
+              private fun createSmallBtn(label: String, onClick: () -> Unit): TextView {
+                  return TextView(this).apply {
+                      text = label
+                      textSize = 14f
+                      setTypeface(null, Typeface.BOLD)
+                      setTextColor(Color.BLACK)
+                      setPadding(16, 8, 16, 8)
+                      setOnClickListener { onClick() }
+                  }
+              }
+
+              private fun createTargetBadge(label: String, bgColor: Int): TextView {
+                  return TextView(this).apply {
+                      text = label
+                      gravity = Gravity.CENTER
+                      setTextColor(Color.WHITE)
+                      textSize = 12f
+                      setTypeface(null, Typeface.BOLD)
+                      background = GradientDrawable().apply {
+                          shape = GradientDrawable.OVAL
+                          setColor(bgColor)
+                          setStroke(4, Color.WHITE)
+                      }
+                  }
+              }
+
+              private fun createOverlayParams(w: Int, h: Int, initX: Int, initY: Int): WindowManager.LayoutParams {
+                  val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                  } else {
+                      @Suppress("DEPRECATION")
+                      WindowManager.LayoutParams.TYPE_PHONE
+                  }
+                  return WindowManager.LayoutParams(
+                      w, h, type,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      PixelFormat.TRANSLUCENT
+                  ).apply {
+                      gravity = Gravity.TOP or Gravity.START
+                      x = initX
+                      y = initY
+                  }
+              }
+
+              private fun addDraggableView(view: View, w: Int, h: Int, initX: Int, initY: Int) {
+                  val params = createOverlayParams(w, h, initX, initY)
+                  attachDragListener(view, view, params)
+                  windowManager.addView(view, params)
+              }
+
+              private fun attachDragListener(touchTarget: View, movedView: View, params: WindowManager.LayoutParams) {
+                  touchTarget.setOnTouchListener(object : View.OnTouchListener {
+                      private var initialX = 0
+                      private var initialY = 0
+                      private var initialTouchX = 0f
+                      private var initialTouchY = 0f
+                      private var moved = false
+
+                      override fun onTouch(v: View, event: MotionEvent): Boolean {
+                          when (event.action) {
+                              MotionEvent.ACTION_DOWN -> {
+                                  initialX = params.x
+                                  initialY = params.y
+                                  initialTouchX = event.rawX
+                                  initialTouchY = event.rawY
+                                  moved = false
+                                  return true
+                              }
+                              MotionEvent.ACTION_MOVE -> {
+                                  val dx = (event.rawX - initialTouchX).toInt()
+                                  val dy = (event.rawY - initialTouchY).toInt()
+                                  if (kotlin.math.abs(dx) > 8 || kotlin.math.abs(dy) > 8) moved = true
+                                  params.x = initialX + dx
+                                  params.y = initialY + dy
+                                  windowManager.updateViewLayout(movedView, params)
+                                  return true
+                              }
+                              MotionEvent.ACTION_UP -> {
+                                  if (!moved) v.performClick()
+                                  return true
+                              }
+                          }
+                          return false
+                      }
+                  })
+              }
+
+              private fun getCenterOfView(view: View): Pair<Float, Float> {
+                  val loc = IntArray(2)
+                  view.getLocationOnScreen(loc)
+                  return Pair(loc[0] + view.width / 2f, loc[1] + view.height / 2f)
+              }
+
+              private fun getRectOfView(view: View): Rect {
+                  val loc = IntArray(2)
+                  view.getLocationOnScreen(loc)
+                  return Rect(loc[0], loc[1], loc[0] + view.width, loc[1] + view.height)
+              }
+
+              private fun setupDetector() {
+                  fishDetector = FishDetector(
+                      getScreenshot = { captureLatestFrame() },
+                      fishBtnPos = { getCenterOfView(castTargetView!!) },
+                      storeBtnPos = { getCenterOfView(storeTargetView!!) },
+                      exclamationBox = { getRectOfView(exclamationBoxView!!) },
+                      shadowBox = { getRectOfView(shadowBoxView!!) },
+                      onStatusUpdate = { msg ->
+                          mainHandler.post { statusText.text = msg }
+                      }
+                  )
+                  fishDetector?.minShadowLevel = currentFilterLevel
+              }
+
+              private fun createNotificationChannel() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      val channel = NotificationChannel(
+                          "autofish_channel",
+                          "AutoFish Service",
+                          NotificationManager.IMPORTANCE_LOW
+                      )
+                      getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+                  }
+              }
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  fishDetector?.stop()
+                  virtualDisplay?.release()
+                  mediaProjection?.unregisterCallback(projectionCallback)
+                  mediaProjection?.stop()
+                  listOfNotNull(controlPanel, exclamationBoxView, shadowBoxView, castTargetView, storeTargetView).forEach {
+                      if (it.isAttachedToWindow) {
+                          try { windowManager.removeView(it) } catch (_: Exception) {}
+                      }
+                  }
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/example/autofish/MainActivity.kt
+          package com.example.autofish
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.media.projection.MediaProjectionManager
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import android.widget.Toast
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.core.content.ContextCompat
+
+          class MainActivity : AppCompatActivity() {
+
+              private lateinit var projectionManager: MediaProjectionManager
+
+              private val notificationPermissionLauncher = registerForActivityResult(
+                  ActivityResultContracts.RequestPermission()
+              ) { granted ->
+                  val msg = if (granted) "Đã cấp quyền thông báo" else "Cần quyền thông báo để giữ app chạy nền"
+                  Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+              }
+
+              private val screenCaptureLauncher = registerForActivityResult(
+                  ActivityResultContracts.StartActivityForResult()
+              ) { result ->
+                  if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+                      val serviceIntent = Intent(this, ScreenMonitorService::class.java).apply {
+                          putExtra("RESULT_CODE", result.resultCode)
+                          putExtra("DATA", result.data)
+                      }
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                          startForegroundService(serviceIntent)
+                      } else {
+                          startService(serviceIntent)
+                      }
+                      moveTaskToBack(true)
+                  } else {
+                      Toast.makeText(this, "Cần cấp quyền ghi màn hình để nhận diện bóng cá", Toast.LENGTH_SHORT).show()
+                  }
+              }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+
+                  val layout = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(Color.WHITE)
+                      setPadding(56, 100, 56, 56)
+                  }
+
+                  val title = TextView(this).apply {
+                      text = "AutoFish & Filter v2"
+                      textSize = 24f
+                      setTypeface(null, Typeface.BOLD)
+                      setTextColor(Color.parseColor("#1A1A1A"))
+                      setPadding(0, 0, 0, 12)
+                  }
+
+                  val subtitle = TextView(this).apply {
+                      text = "Tự động câu cá & lọc bóng cá theo kích thước.\nThực hiện lần lượt 3 bước bên dưới:"
+                      textSize = 14f
+                      setTextColor(Color.parseColor("#555555"))
+                      setPadding(0, 0, 0, 48)
+                  }
+
+                  val btnOverlay = createStepButton("1. Cấp quyền hiển thị trên ứng dụng khác") {
+                      if (!Settings.canDrawOverlays(this)) {
+                          val intent = Intent(
+                              Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                              Uri.parse("package:$packageName")
+                          )
+                          startActivity(intent)
+                      } else {
+                          Toast.makeText(this, "Đã có quyền Overlay", Toast.LENGTH_SHORT).show()
+                      }
+                  }
+
+                  val btnAccessibility = createStepButton("2. Bật Dịch vụ Trợ năng (AutoClick)") {
+                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                  }
+
+                  val btnStart = createStepButton("3. Khởi chạy Bảng điều khiển nổi", "#1A73E8") {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                          ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                          != PackageManager.PERMISSION_GRANTED
+                      ) {
+                          notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                          return@createStepButton
+                      }
+                      if (!Settings.canDrawOverlays(this)) {
+                          Toast.makeText(this, "Vui lòng bật Bước 1 trước", Toast.LENGTH_SHORT).show()
+                          return@createStepButton
+                      }
+                      if (AutoClickService.instance == null) {
+                          Toast.makeText(this, "Vui lòng bật Trợ năng ở Bước 2", Toast.LENGTH_SHORT).show()
+                          return@createStepButton
+                      }
+                      screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent())
+                  }
+
+                  layout.addView(title)
+                  layout.addView(subtitle)
+                  layout.addView(btnOverlay)
+                  layout.addView(btnAccessibility)
+                  layout.addView(btnStart)
+                  setContentView(layout)
+              }
+
+              private fun createStepButton(label: String, bgHex: String = "#F1F3F4", onClick: () -> Unit): Button {
+                  return Button(this).apply {
+                      text = label
+                      isAllCaps = false
+                      textSize = 15f
+                      setTextColor(if (bgHex == "#F1F3F4") Color.parseColor("#202124") else Color.WHITE)
+                      setBackgroundColor(Color.parseColor(bgHex))
+                      val lp = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      ).apply {
+                          bottomMargin = 28
+                      }
+                      layoutParams = lp
+                      setPadding(32, 32, 32, 32)
+                      setOnClickListener { onClick() }
+                  }
+              }
+          }
+          EOF
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.5'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoFish-v2-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
