@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v9.4 (Fixed Tap + Test Button)
+name: Build Play Together Fishing Bot v9.5.1 Pro (Full Auto + Green Store Detect)
 
 on:
   push:
@@ -38,7 +38,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v9.4
+      - name: Generate Android Project v9.5.1 Pro
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -59,7 +59,7 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = "PlayTogetherBotV94"
+          rootProject.name = "PlayTogetherBotV951"
           include ':app'
           EOF
 
@@ -90,8 +90,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 94
-                  versionName "9.4-FIXED"
+                  versionCode 96
+                  versionName "9.5.1-PRO"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -126,8 +126,8 @@ jobs:
 
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
-              <string name="app_name">FishBot v9.4</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v9.4</string>
+              <string name="app_name">FishBot v9.5.1</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v9.5.1</string>
           </resources>
           EOF
 
@@ -300,7 +300,7 @@ jobs:
               fun tapHumanized(x: Float, y: Float, onResult: ((String) -> Unit)? = null) {
                   val jitterX = Random.nextInt(-6, 7).toFloat()
                   val jitterY = Random.nextInt(-6, 7).toFloat()
-                  val duration = Random.nextLong(55L, 95L)
+                  val duration = Random.nextLong(50L, 90L)
                   val tx = (x + jitterX).coerceAtLeast(5f)
                   val ty = (y + jitterY).coerceAtLeast(5f)
 
@@ -379,12 +379,14 @@ jobs:
 
               private lateinit var roiBox: TextView
               private lateinit var castDot: TextView
-              private lateinit var collectDot: TextView
+              private lateinit var reelDot: TextView
+              private lateinit var storeDot: TextView
               private lateinit var repairDot: TextView
 
               private lateinit var roiParams: WindowManager.LayoutParams
               private lateinit var castParams: WindowManager.LayoutParams
-              private lateinit var collectParams: WindowManager.LayoutParams
+              private lateinit var reelParams: WindowManager.LayoutParams
+              private lateinit var storeParams: WindowManager.LayoutParams
               private lateinit var repairParams: WindowManager.LayoutParams
 
               private var mediaProjection: MediaProjection? = null
@@ -398,7 +400,7 @@ jobs:
               @Volatile private var isRunning = false
               @Volatile private var filterMode = 0
               @Volatile private var autoRepair = true
-              @Volatile private var spikeThreshold = 25
+              @Volatile private var spikeThreshold = 15
 
               private var screenW = 1280
               private var screenH = 720
@@ -434,7 +436,7 @@ jobs:
                   if (AutoTapService.instance == null) {
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
-                      updateStatus("v9.4 sẵn sàng | HT Tiếp Cận OK", Color.BLACK)
+                      updateStatus("v9.5.1 sẵn sàng | ONNX OK", Color.BLACK)
                   }
               }
 
@@ -463,7 +465,7 @@ jobs:
 
                   imageReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV94",
+                      "FishBotV951",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       imageReader?.surface, null, null
@@ -472,17 +474,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v94"
+                  val channelId = "fish_bot_v951"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v9.4", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v9.5.1", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v9.4")
-                      .setContentText("Fixed MainThread Tap + Live ROI")
+                      .setContentTitle("FishBot v9.5.1")
+                      .setContentText("Auto nhận diện nút Bảo quản xanh lá + ONNX")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(94, notif)
+                  startForeground(96, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int): WindowManager.LayoutParams {
@@ -556,7 +558,7 @@ jobs:
                       setPadding(0, dp(2), 0, dp(2))
                       layoutParams = LinearLayout.LayoutParams(dp(34), dp(28))
                       setOnClickListener {
-                          spikeThreshold = (spikeThreshold - 5).coerceAtLeast(5)
+                          spikeThreshold = (spikeThreshold - 3).coerceAtLeast(3)
                           threshText.text = "Ng: $spikeThreshold"
                       }
                   }
@@ -574,7 +576,7 @@ jobs:
                       setPadding(0, dp(2), 0, dp(2))
                       layoutParams = LinearLayout.LayoutParams(dp(34), dp(28))
                       setOnClickListener {
-                          spikeThreshold = (spikeThreshold + 5).coerceAtMost(150)
+                          spikeThreshold = (spikeThreshold + 3).coerceAtMost(120)
                           threshText.text = "Ng: $spikeThreshold"
                       }
                   }
@@ -605,7 +607,7 @@ jobs:
                           } else {
                               setMarkersTouchable(false)
                               tapDotCenter(castDot) { res ->
-                                  updateStatus("Test bấm: $res", if (res.startsWith("OK")) Color.parseColor("#2E7D32") else Color.RED)
+                                  updateStatus("Test: $res", if (res.startsWith("OK")) Color.parseColor("#2E7D32") else Color.RED)
                                   mainHandler.postDelayed({ if (!isRunning) setMarkersTouchable(true) }, 300)
                               }
                           }
@@ -644,7 +646,7 @@ jobs:
                   panelView.addView(repairBtn)
                   panelView.addView(closeBtn)
 
-                  val panelParams = createOverlayParams(dp(152), WindowManager.LayoutParams.WRAP_CONTENT, dp(8), dp(8))
+                  val panelParams = createOverlayParams(dp(150), WindowManager.LayoutParams.WRAP_CONTENT, dp(8), dp(8))
                   makeDraggable(panelView, panelParams)
                   windowManager.addView(panelView, panelParams)
 
@@ -664,17 +666,22 @@ jobs:
                   windowManager.addView(roiBox, roiParams)
 
                   castDot = createDot("CÂU", Color.parseColor("#CC1E88E5"))
-                  castParams = createOverlayParams(105, 105, (screenW * 0.80f).toInt(), (screenH * 0.58f).toInt())
+                  castParams = createOverlayParams(100, 100, (screenW * 0.80f).toInt(), (screenH * 0.56f).toInt())
                   makeDraggable(castDot, castParams)
                   windowManager.addView(castDot, castParams)
 
-                  collectDot = createDot("GIẬT/CẤT", Color.parseColor("#CC43A047"))
-                  collectParams = createOverlayParams(105, 105, (screenW * 0.88f).toInt(), (screenH * 0.76f).toInt())
-                  makeDraggable(collectDot, collectParams)
-                  windowManager.addView(collectDot, collectParams)
+                  reelDot = createDot("GIẬT", Color.parseColor("#CC43A047"))
+                  reelParams = createOverlayParams(100, 100, (screenW * 0.88f).toInt(), (screenH * 0.74f).toInt())
+                  makeDraggable(reelDot, reelParams)
+                  windowManager.addView(reelDot, reelParams)
+
+                  storeDot = createDot("B.QUẢN", Color.parseColor("#CC8E24AA"))
+                  storeParams = createOverlayParams(100, 100, (screenW * 0.62f).toInt(), (screenH * 0.78f).toInt())
+                  makeDraggable(storeDot, storeParams)
+                  windowManager.addView(storeDot, storeParams)
 
                   repairDot = createDot("SỬA", Color.parseColor("#CCFB8C00"))
-                  repairParams = createOverlayParams(105, 105, (screenW * 0.50f).toInt(), (screenH * 0.65f).toInt())
+                  repairParams = createOverlayParams(100, 100, (screenW * 0.46f).toInt(), (screenH * 0.65f).toInt())
                   makeDraggable(repairDot, repairParams)
                   windowManager.addView(repairDot, repairParams)
               }
@@ -698,11 +705,13 @@ jobs:
                       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                   roiParams.flags = flags
                   castParams.flags = flags
-                  collectParams.flags = flags
+                  reelParams.flags = flags
+                  storeParams.flags = flags
                   repairParams.flags = flags
                   windowManager.updateViewLayout(roiBox, roiParams)
                   windowManager.updateViewLayout(castDot, castParams)
-                  windowManager.updateViewLayout(collectDot, collectParams)
+                  windowManager.updateViewLayout(reelDot, reelParams)
+                  windowManager.updateViewLayout(storeDot, storeParams)
                   windowManager.updateViewLayout(repairDot, repairParams)
               }
 
@@ -767,6 +776,42 @@ jobs:
                   }
               }
 
+              // Soi xem tại tâm chấm tím B.QUẢN có hiện nút màu xanh lá (Bảo quản) không
+              private fun isGreenStoreButtonVisible(bmp: Bitmap): Boolean {
+                  val loc = IntArray(2)
+                  storeDot.getLocationOnScreen(loc)
+                  val cx = loc[0] + storeDot.width / 2
+                  val cy = loc[1] + storeDot.height / 2
+
+                  val radius = 22
+                  val sx = (cx - radius).coerceIn(0, bmp.width - 1)
+                  val sy = (cy - radius).coerceIn(0, bmp.height - 1)
+                  val ex = (cx + radius).coerceIn(sx + 1, bmp.width)
+                  val ey = (cy + radius).coerceIn(sy + 1, bmp.height)
+
+                  var greenCount = 0
+                  var total = 0
+                  val hsv = FloatArray(3)
+                  var y = sy
+                  while (y < ey) {
+                      var x = sx
+                      while (x < ex) {
+                          val p = bmp.getPixel(x, y)
+                          val r = (p shr 16) and 0xFF
+                          val g = (p shr 8) and 0xFF
+                          val b = p and 0xFF
+                          Color.RGBToHSV(r, g, b, hsv)
+                          if (hsv[0] in 75f..165f && hsv[1] > 0.35f && hsv[2] > 0.35f) {
+                              greenCount++
+                          }
+                          total++
+                          x += 2
+                      }
+                      y += 2
+                  }
+                  return total > 0 && (greenCount.toFloat() / total) > 0.30f
+              }
+
               private fun tapDotCenter(view: View, onResult: ((String) -> Unit)? = null) {
                   val svc = AutoTapService.instance
                   if (svc == null) {
@@ -803,7 +848,7 @@ jobs:
                                   BotState.CASTING -> {
                                       updateStatus("Quăng cần... (#$catchCount)")
                                       tapDotCenter(castDot)
-                                      Thread.sleep(Random.nextLong(1200L, 1500L))
+                                      Thread.sleep(Random.nextLong(1000L, 1250L))
                                       bgLuma = null
                                       smallShadowStrikes = 0
                                       lastAiCheck = System.currentTimeMillis()
@@ -812,7 +857,7 @@ jobs:
                                   }
 
                                   BotState.WAITING_BITE -> {
-                                      if (now - stateStartTime > 45000L) {
+                                      if (now - stateStartTime > 22000L) {
                                           state = if (autoRepair) BotState.REPAIRING else BotState.CASTING
                                           continue
                                       }
@@ -842,10 +887,12 @@ jobs:
                                                   val luma = (r * 3 + g * 6 + b) / 10f
                                                   val diff = luma - bgLuma!![i]
 
-                                                  if (diff > 32f && luma > 135f) {
+                                                  val isBrightPop = diff > 20f && luma > 110f
+                                                  val isPinkRedPop = diff > 14f && r > 140 && (r - g > 25)
+                                                  if (isBrightPop || isPinkRedPop) {
                                                       popPixels++
                                                   } else {
-                                                      bgLuma!![i] = bgLuma!![i] * 0.96f + luma * 0.04f
+                                                      bgLuma!![i] = bgLuma!![i] * 0.98f + luma * 0.02f
                                                   }
                                               }
 
@@ -856,7 +903,7 @@ jobs:
                                               }
                                               roi.recycle()
 
-                                              val score = popPixels / 5
+                                              val score = popPixels / 3
                                               if (score >= spikeThreshold) {
                                                   bmp.recycle()
                                                   updateStatus("THẤY ! (S=$score) -> GIẬT!")
@@ -874,8 +921,8 @@ jobs:
                                                           updateStatus("Bóng nhỏ (${fish.sizePx.toInt()}) [$smallShadowStrikes/2]")
                                                           if (smallShadowStrikes >= 2) {
                                                               bmp.recycle()
-                                                              tapDotCenter(collectDot)
-                                                              Thread.sleep(1000)
+                                                              tapDotCenter(reelDot)
+                                                              Thread.sleep(900)
                                                               state = BotState.CASTING
                                                               continue
                                                           }
@@ -892,37 +939,63 @@ jobs:
                                           }
                                           bmp.recycle()
                                       }
-                                      Thread.sleep(40)
+                                      Thread.sleep(25)
                                   }
 
                                   BotState.REELING -> {
-                                      Thread.sleep(Random.nextLong(60L, 120L))
-                                      tapDotCenter(collectDot)
+                                      Thread.sleep(Random.nextLong(40L, 90L))
+                                      tapDotCenter(reelDot)
                                       Thread.sleep(Random.nextLong(2200L, 2600L))
                                       state = BotState.COLLECTING
                                   }
 
                                   BotState.COLLECTING -> {
-                                      updateStatus("Cất cá...")
-                                      tapDotCenter(collectDot)
-                                      Thread.sleep(Random.nextLong(600L, 800L))
-                                      tapDotCenter(collectDot)
-                                      catchCount++
-                                      Thread.sleep(Random.nextLong(400L, 600L))
+                                      updateStatus("Chờ Bảo quản (xanh lá)...")
+                                      val waitStart = System.currentTimeMillis()
+                                      var foundStore = false
 
-                                      if (catchCount % 25 == 0) {
-                                          updateStatus("Nghỉ nhịp 3s...")
-                                          Thread.sleep(Random.nextLong(2500L, 4000L))
+                                      while (isRunning && System.currentTimeMillis() - waitStart < 3500L) {
+                                          val bmp = captureScreen()
+                                          if (bmp != null) {
+                                              val isGreen = isGreenStoreButtonVisible(bmp)
+                                              bmp.recycle()
+                                              if (isGreen) {
+                                                  foundStore = true
+                                                  break
+                                              }
+                                          }
+                                          Thread.sleep(120)
+                                      }
+
+                                      if (foundStore) {
+                                          updateStatus("Thấy Bảo quản -> BẤM!")
+                                          tapDotCenter(storeDot)
+                                          catchCount++
+                                          Thread.sleep(Random.nextLong(600L, 850L))
+
+                                          val bmp2 = captureScreen()
+                                          if (bmp2 != null) {
+                                              if (isGreenStoreButtonVisible(bmp2)) {
+                                                  tapDotCenter(storeDot)
+                                                  Thread.sleep(450)
+                                              }
+                                              bmp2.recycle()
+                                          }
+
+                                          if (catchCount % 25 == 0) {
+                                              updateStatus("Nghỉ nhịp 3s...")
+                                              Thread.sleep(Random.nextLong(2500L, 4000L))
+                                          }
+                                      } else {
+                                          updateStatus("Không thấy Bảo quản -> Quăng lại")
                                       }
                                       state = BotState.CASTING
                                   }
 
                                   BotState.REPAIRING -> {
-                                      updateStatus("Watchdog -> Sửa cần...")
+                                      updateStatus("Quá 22s -> Sửa / Quăng lại...")
                                       tapDotCenter(repairDot)
-                                      Thread.sleep(Random.nextLong(1000L, 1300L))
-                                      tapDotCenter(collectDot)
-                                      Thread.sleep(Random.nextLong(900L, 1200L))
+                                      Thread.sleep(Random.nextLong(700L, 900L))
                                       state = BotState.CASTING
                                   }
 
@@ -950,7 +1023,8 @@ jobs:
                   if (::panelView.isInitialized) windowManager.removeView(panelView)
                   if (::roiBox.isInitialized) windowManager.removeView(roiBox)
                   if (::castDot.isInitialized) windowManager.removeView(castDot)
-                  if (::collectDot.isInitialized) windowManager.removeView(collectDot)
+                  if (::reelDot.isInitialized) windowManager.removeView(reelDot)
+                  if (::storeDot.isInitialized) windowManager.removeView(storeDot)
                   if (::repairDot.isInitialized) windowManager.removeView(repairDot)
                   virtualDisplay?.release()
                   imageReader?.close()
@@ -992,13 +1066,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v9.4 (Fixed Tap)"
+                      text = "FishBot v9.5.1 Pro"
                       textSize = 20f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "Cài xong nhớ bật lại Hỗ trợ tiếp cận cho đúng app FishBot v9.4, sau đó vào game bấm thử nút TEST BẤM CÂU trước."
+                      text = "Đặt đủ 4 chấm: CÂU (thả cần), GIẬT (nút giật góc phải), B.QUẢN (đè lên vùng màu xanh lá của nút Bảo quản), SỬA (nút sửa cần)."
                       textSize = 13f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 16, 0, 24)
@@ -1016,14 +1090,14 @@ jobs:
                   }
 
                   val btnAccess = Button(this).apply {
-                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v9.4)"
+                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v9.5.1)"
                       setOnClickListener {
                           startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                       }
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "3. Khởi động Bảng điều khiển v9.4"
+                      text = "3. Khởi động Bảng điều khiển v9.5.1"
                       setOnClickListener {
                           if (!Settings.canDrawOverlays(this@MainActivity)) {
                               Toast.makeText(this@MainActivity, "Hãy cấp quyền ở Bước 1 trước!", Toast.LENGTH_SHORT).show()
@@ -1065,8 +1139,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v9.4
+      - name: Upload APK v9.5.1 Pro
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v9.4-FIXED
+          name: PlayTogether-FishBot-v9.5.1-PRO
           path: app/build/outputs/apk/debug/app-debug.apk
