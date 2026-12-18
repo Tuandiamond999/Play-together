@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v9.3.1 Fast (Fixed Reel Tap)
+name: Build Play Together Fishing Bot v9.4 (Fixed Tap + Test Button)
 
 on:
   push:
@@ -38,7 +38,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v9.3.1 Fast
+      - name: Generate Android Project v9.4
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -59,7 +59,7 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = "PlayTogetherBotV931"
+          rootProject.name = "PlayTogetherBotV94"
           include ':app'
           EOF
 
@@ -87,11 +87,11 @@ jobs:
               compileSdk 34
 
               defaultConfig {
-                  applicationId "com.fishing.bot.v931"
+                  applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
                   versionCode 94
-                  versionName "9.3.1-FAST"
+                  versionName "9.4-FIXED"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -126,8 +126,8 @@ jobs:
 
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
-              <string name="app_name">FishBot v9.3.1 Fast</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v9.3.1 Fast</string>
+              <string name="app_name">FishBot v9.4</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v9.4</string>
           </resources>
           EOF
 
@@ -135,6 +135,7 @@ jobs:
           <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
               android:accessibilityEventTypes="typeWindowStateChanged"
               android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagDefault"
               android:canPerformGestures="true"
               android:description="@string/accessibility_desc"
               android:notificationTimeout="100" />
@@ -270,13 +271,18 @@ jobs:
           import android.accessibilityservice.AccessibilityService
           import android.accessibilityservice.GestureDescription
           import android.graphics.Path
+          import android.os.Handler
+          import android.os.Looper
           import android.view.accessibility.AccessibilityEvent
           import kotlin.random.Random
 
           class AutoTapService : AccessibilityService() {
               companion object {
+                  @Volatile
                   var instance: AutoTapService? = null
               }
+
+              private val mainHandler = Handler(Looper.getMainLooper())
 
               override fun onServiceConnected() {
                   super.onServiceConnected()
@@ -291,18 +297,33 @@ jobs:
                   instance = null
               }
 
-              fun tapHumanized(x: Float, y: Float) {
-                  val jitterX = Random.nextInt(-8, 9).toFloat()
-                  val jitterY = Random.nextInt(-8, 9).toFloat()
-                  val duration = Random.nextLong(45L, 85L)
+              fun tapHumanized(x: Float, y: Float, onResult: ((String) -> Unit)? = null) {
+                  val jitterX = Random.nextInt(-6, 7).toFloat()
+                  val jitterY = Random.nextInt(-6, 7).toFloat()
+                  val duration = Random.nextLong(55L, 95L)
                   val tx = (x + jitterX).coerceAtLeast(5f)
                   val ty = (y + jitterY).coerceAtLeast(5f)
 
-                  val path = Path().apply { moveTo(tx, ty) }
-                  val gesture = GestureDescription.Builder()
-                      .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
-                      .build()
-                  dispatchGesture(gesture, null, null)
+                  mainHandler.post {
+                      val path = Path().apply {
+                          moveTo(tx, ty)
+                          lineTo(tx + 1f, ty + 1f)
+                      }
+                      val gesture = GestureDescription.Builder()
+                          .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
+                          .build()
+                      val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
+                          override fun onCompleted(gestureDescription: GestureDescription?) {
+                              onResult?.invoke("OK (${tx.toInt()},${ty.toInt()})")
+                          }
+                          override fun onCancelled(gestureDescription: GestureDescription?) {
+                              onResult?.invoke("BỊ HỦY")
+                          }
+                      }, mainHandler)
+                      if (!dispatched) {
+                          onResult?.invoke("TỪ CHỐI")
+                      }
+                  }
               }
           }
           EOF
@@ -400,13 +421,21 @@ jobs:
                       executor.execute {
                           try {
                               detector = YoloDetector(this)
-                              updateStatus("v9.3.1 sẵn sàng | ONNX OK")
+                              checkAccessStatus()
                           } catch (e: Exception) {
-                              updateStatus("v9.3.1 sẵn sàng")
+                              checkAccessStatus()
                           }
                       }
                   }
                   return START_NOT_STICKY
+              }
+
+              private fun checkAccessStatus() {
+                  if (AutoTapService.instance == null) {
+                      updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
+                  } else {
+                      updateStatus("v9.4 sẵn sàng | HT Tiếp Cận OK", Color.BLACK)
+                  }
               }
 
               override fun onConfigurationChanged(newConfig: Configuration) {
@@ -434,7 +463,7 @@ jobs:
 
                   imageReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV931",
+                      "FishBotV94",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       imageReader?.surface, null, null
@@ -443,46 +472,56 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v931"
+                  val channelId = "fish_bot_v94"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v9.3.1 Fast", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v9.4", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v9.3.1 Fast")
-                      .setContentText("Baseline ROI + ONNX + Tự Giật/Cất & Sửa Cần")
+                      .setContentTitle("FishBot v9.4")
+                      .setContentText("Fixed MainThread Tap + Live ROI")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
                   startForeground(94, notif)
               }
 
-              private fun overlayType(): Int =
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+              private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int): WindowManager.LayoutParams {
+                  val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                       WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                   else
                       WindowManager.LayoutParams.TYPE_PHONE
+                  return WindowManager.LayoutParams(
+                      w, h, type,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      PixelFormat.TRANSLUCENT
+                  ).apply {
+                      gravity = Gravity.TOP or Gravity.START
+                      this.x = x
+                      this.y = y
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                          layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                      }
+                  }
+              }
 
               private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
               private fun compactBtn(label: String): Button = Button(this).apply {
                   text = label
                   textSize = 11f
-                  minHeight = 0
-                  minimumHeight = 0
-                  minWidth = 0
-                  minimumWidth = 0
-                  setPadding(dp(6), dp(5), dp(6), dp(5))
+                  minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
+                  setPadding(dp(5), dp(4), dp(5), dp(4))
                   layoutParams = LinearLayout.LayoutParams(
                       LinearLayout.LayoutParams.MATCH_PARENT,
                       LinearLayout.LayoutParams.WRAP_CONTENT
-                  ).apply { topMargin = dp(3) }
+                  ).apply { topMargin = dp(2) }
               }
 
               private fun setupOverlays() {
                   panelView = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       setBackgroundColor(Color.parseColor("#F2FFFFFF"))
-                      setPadding(dp(8), dp(6), dp(8), dp(6))
+                      setPadding(dp(7), dp(5), dp(7), dp(5))
                   }
 
                   statusText = TextView(this).apply {
@@ -493,10 +532,10 @@ jobs:
                   }
 
                   previewImg = ImageView(this).apply {
-                      layoutParams = LinearLayout.LayoutParams(dp(68), dp(68)).apply {
+                      layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)).apply {
                           gravity = Gravity.CENTER_HORIZONTAL
-                          topMargin = dp(4)
-                          bottomMargin = dp(4)
+                          topMargin = dp(3)
+                          bottomMargin = dp(3)
                       }
                       scaleType = ImageView.ScaleType.FIT_CENTER
                       setBackgroundColor(Color.LTGRAY)
@@ -515,7 +554,7 @@ jobs:
                       textSize = 13f
                       minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
                       setPadding(0, dp(2), 0, dp(2))
-                      layoutParams = LinearLayout.LayoutParams(dp(34), dp(30))
+                      layoutParams = LinearLayout.LayoutParams(dp(34), dp(28))
                       setOnClickListener {
                           spikeThreshold = (spikeThreshold - 5).coerceAtLeast(5)
                           threshText.text = "Ng: $spikeThreshold"
@@ -533,7 +572,7 @@ jobs:
                       textSize = 13f
                       minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
                       setPadding(0, dp(2), 0, dp(2))
-                      layoutParams = LinearLayout.LayoutParams(dp(34), dp(30))
+                      layoutParams = LinearLayout.LayoutParams(dp(34), dp(28))
                       setOnClickListener {
                           spikeThreshold = (spikeThreshold + 5).coerceAtMost(150)
                           threshText.text = "Ng: $spikeThreshold"
@@ -545,12 +584,30 @@ jobs:
 
                   toggleBtn = compactBtn("▶ BẮT ĐẦU").apply {
                       setOnClickListener {
+                          if (!isRunning && AutoTapService.instance == null) {
+                              updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
+                              return@setOnClickListener
+                          }
                           isRunning = !isRunning
                           text = if (isRunning) "⏹ DỪNG" else "▶ BẮT ĐẦU"
                           setMarkersTouchable(!isRunning)
                           if (isRunning) {
                               ensureDisplayMatchesScreen()
                               startBotLoop()
+                          }
+                      }
+                  }
+
+                  val testBtn = compactBtn("TEST BẤM CÂU").apply {
+                      setOnClickListener {
+                          if (AutoTapService.instance == null) {
+                              updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
+                          } else {
+                              setMarkersTouchable(false)
+                              tapDotCenter(castDot) { res ->
+                                  updateStatus("Test bấm: $res", if (res.startsWith("OK")) Color.parseColor("#2E7D32") else Color.RED)
+                                  mainHandler.postDelayed({ if (!isRunning) setMarkersTouchable(true) }, 300)
+                              }
                           }
                       }
                   }
@@ -582,21 +639,12 @@ jobs:
                   panelView.addView(previewImg)
                   panelView.addView(threshRow)
                   panelView.addView(toggleBtn)
+                  panelView.addView(testBtn)
                   panelView.addView(filterBtn)
                   panelView.addView(repairBtn)
                   panelView.addView(closeBtn)
 
-                  val panelParams = WindowManager.LayoutParams(
-                      dp(150),
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      overlayType(),
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                      PixelFormat.TRANSLUCENT
-                  ).apply {
-                      gravity = Gravity.TOP or Gravity.START
-                      x = dp(8)
-                      y = dp(10)
-                  }
+                  val panelParams = createOverlayParams(dp(152), WindowManager.LayoutParams.WRAP_CONTENT, dp(8), dp(8))
                   makeDraggable(panelView, panelParams)
                   windowManager.addView(panelView, panelParams)
 
@@ -611,58 +659,22 @@ jobs:
                           setStroke(5, Color.RED)
                       }
                   }
-                  roiParams = WindowManager.LayoutParams(
-                      150, 150,
-                      overlayType(),
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                      PixelFormat.TRANSLUCENT
-                  ).apply {
-                      gravity = Gravity.TOP or Gravity.START
-                      x = screenW / 2 - 75
-                      y = screenH / 3
-                  }
+                  roiParams = createOverlayParams(150, 150, screenW / 2 - 75, screenH / 3)
                   makeDraggable(roiBox, roiParams)
                   windowManager.addView(roiBox, roiParams)
 
                   castDot = createDot("CÂU", Color.parseColor("#CC1E88E5"))
-                  castParams = WindowManager.LayoutParams(
-                      105, 105,
-                      overlayType(),
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                      PixelFormat.TRANSLUCENT
-                  ).apply {
-                      gravity = Gravity.TOP or Gravity.START
-                      x = (screenW * 0.80f).toInt()
-                      y = (screenH * 0.58f).toInt()
-                  }
+                  castParams = createOverlayParams(105, 105, (screenW * 0.80f).toInt(), (screenH * 0.58f).toInt())
                   makeDraggable(castDot, castParams)
                   windowManager.addView(castDot, castParams)
 
                   collectDot = createDot("GIẬT/CẤT", Color.parseColor("#CC43A047"))
-                  collectParams = WindowManager.LayoutParams(
-                      105, 105,
-                      overlayType(),
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                      PixelFormat.TRANSLUCENT
-                  ).apply {
-                      gravity = Gravity.TOP or Gravity.START
-                      x = (screenW * 0.88f).toInt()
-                      y = (screenH * 0.76f).toInt()
-                  }
+                  collectParams = createOverlayParams(105, 105, (screenW * 0.88f).toInt(), (screenH * 0.76f).toInt())
                   makeDraggable(collectDot, collectParams)
                   windowManager.addView(collectDot, collectParams)
 
                   repairDot = createDot("SỬA", Color.parseColor("#CCFB8C00"))
-                  repairParams = WindowManager.LayoutParams(
-                      105, 105,
-                      overlayType(),
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                      PixelFormat.TRANSLUCENT
-                  ).apply {
-                      gravity = Gravity.TOP or Gravity.START
-                      x = (screenW * 0.50f).toInt()
-                      y = (screenH * 0.65f).toInt()
-                  }
+                  repairParams = createOverlayParams(105, 105, (screenW * 0.50f).toInt(), (screenH * 0.65f).toInt())
                   makeDraggable(repairDot, repairParams)
                   windowManager.addView(repairDot, repairParams)
               }
@@ -755,12 +767,18 @@ jobs:
                   }
               }
 
-              private fun tapDotCenter(view: View) {
+              private fun tapDotCenter(view: View, onResult: ((String) -> Unit)? = null) {
+                  val svc = AutoTapService.instance
+                  if (svc == null) {
+                      updateStatus("LỖI: MẤT HT TIẾP CẬN!", Color.RED)
+                      onResult?.invoke("MẤT DỊCH VỤ")
+                      return
+                  }
                   val loc = IntArray(2)
                   view.getLocationOnScreen(loc)
                   val cx = loc[0] + view.width / 2f
                   val cy = loc[1] + view.height / 2f
-                  AutoTapService.instance?.tapHumanized(cx, cy)
+                  svc.tapHumanized(cx, cy, onResult)
               }
 
               private fun startBotLoop() {
@@ -911,7 +929,7 @@ jobs:
                                   BotState.IDLE -> break
                               }
                           } catch (e: Exception) {
-                              updateStatus("Lỗi: ${e.message}")
+                              updateStatus("Lỗi: ${e.message}", Color.RED)
                               Thread.sleep(500)
                           }
                       }
@@ -919,8 +937,11 @@ jobs:
                   }
               }
 
-              private fun updateStatus(msg: String) {
-                  mainHandler.post { statusText.text = msg }
+              private fun updateStatus(msg: String, color: Int = Color.BLACK) {
+                  mainHandler.post {
+                      statusText.setTextColor(color)
+                      statusText.text = msg
+                  }
               }
 
               override fun onDestroy() {
@@ -971,13 +992,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v9.3.1 Fast"
+                      text = "FishBot v9.4 (Fixed Tap)"
                       textSize = 20f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "Đặt CÂU (xanh dương) ở nút thả cần, GIẬT/CẤT (xanh lá) đè lên nút giật cá góc dưới phải, và ô đỏ (!) trên đầu nhân vật."
+                      text = "Cài xong nhớ bật lại Hỗ trợ tiếp cận cho đúng app FishBot v9.4, sau đó vào game bấm thử nút TEST BẤM CÂU trước."
                       textSize = 13f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 16, 0, 24)
@@ -995,14 +1016,14 @@ jobs:
                   }
 
                   val btnAccess = Button(this).apply {
-                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v9.3.1 Fast)"
+                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v9.4)"
                       setOnClickListener {
                           startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                       }
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "3. Khởi động Bảng điều khiển v9.3.1 Fast"
+                      text = "3. Khởi động Bảng điều khiển v9.4"
                       setOnClickListener {
                           if (!Settings.canDrawOverlays(this@MainActivity)) {
                               Toast.makeText(this@MainActivity, "Hãy cấp quyền ở Bước 1 trước!", Toast.LENGTH_SHORT).show()
@@ -1044,8 +1065,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v9.3.1 Fast
+      - name: Upload APK v9.4
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v9.3.1-FAST
+          name: PlayTogether-FishBot-v9.4-FIXED
           path: app/build/outputs/apk/debug/app-debug.apk
