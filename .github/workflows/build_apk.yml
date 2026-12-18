@@ -1,4 +1,4 @@
-name: Build DailyNotes v7.1 APK
+name: Build DailyNotes v8 APK
 
 on:
   push:
@@ -59,7 +59,7 @@ jobs:
                   minSdk 26
                   targetSdk 34
                   versionCode 10
-                  versionName "7.1"
+                  versionName "8.0"
               }
 
               buildTypes {
@@ -83,6 +83,7 @@ jobs:
               implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
               implementation 'dev.rikka.shizuku:api:13.1.5'
               implementation 'dev.rikka.shizuku:provider:13.1.5'
+              implementation 'com.google.mlkit:text-recognition:16.0.0'
           }
           EOF
 
@@ -171,7 +172,56 @@ jobs:
           }
           EOF
 
-          cat << 'EOF' > app/src/main/java/com/vn/daily/notes/DataCollector.kt
+          cat << 'EOF' > app/src/main/java/com/vn/daily/notes/OcrHelper.kt
+          package com.vn.daily.notes
+
+          import android.graphics.Bitmap
+          import com.google.android.gms.tasks.Tasks
+          import com.google.mlkit.vision.common.InputImage
+          import com.google.mlkit.vision.text.TextRecognition
+          import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+          import java.text.Normalizer
+          import java.util.concurrent.TimeUnit
+
+          object OcrHelper {
+              private val recognizer by lazy {
+                  TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+              }
+
+              private fun normalize(text: String): String {
+                  val temp = Normalizer.normalize(text.lowercase(), Normalizer.Form.NFD)
+                  return temp.replace("\\p{InCombiningDiacriticalMarks}+".toRegex(), "")
+                      .replace("đ", "d")
+                      .trim()
+              }
+
+              /**
+               * Tìm tọa độ tâm của từ khóa bất kỳ trên ảnh chụp màn hình (không phân biệt dấu tiếng Việt)
+               */
+              fun findKeywordCenter(bitmap: Bitmap, keywords: List<String>): Pair<Float, Float>? {
+                  return try {
+                      val image = InputImage.fromBitmap(bitmap, 0)
+                      val visionText = Tasks.await(recognizer.process(image), 2, TimeUnit.SECONDS)
+                      val normKeys = keywords.map { normalize(it) }
+
+                      for (block in visionText.textBlocks) {
+                          for (line in block.lines) {
+                              val normLine = normalize(line.text)
+                              if (normKeys.any { normLine.contains(it) }) {
+                                  val box = line.boundingBox ?: continue
+                                  return Pair(box.exactCenterX(), box.exactCenterY())
+                              }
+                          }
+                      }
+                      null
+                  } catch (_: Throwable) {
+                      null
+                  }
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/vn/daily/notes/DatasetCollector.kt
           package com.vn.daily.notes
 
           import android.content.ContentValues
@@ -183,104 +233,67 @@ jobs:
           import java.io.File
           import java.io.FileInputStream
           import java.io.FileOutputStream
-          import java.text.SimpleDateFormat
-          import java.util.Date
-          import java.util.Locale
           import java.util.zip.ZipEntry
           import java.util.zip.ZipOutputStream
 
-          class DataCollector(private val context: Context) {
+          class DatasetCollector(private val context: Context) {
 
-              private val cacheFolder: File
-                  get() = File(context.cacheDir, "ai_samples").apply { if (!exists()) mkdirs() }
-
-              fun getCount(): Int {
-                  return cacheFolder.listFiles { f -> f.isFile && f.name.endsWith(".jpg") }?.size ?: 0
+              private val dir: File by lazy {
+                  File(context.cacheDir, "fish_samples").apply { mkdirs() }
               }
 
-              fun saveSample(src: Bitmap): Int {
-                  val targetW = 640
-                  val scaled = if (src.width > targetW) {
-                      val targetH = (src.height.toFloat() * targetW / src.width).toInt().coerceAtLeast(1)
-                      Bitmap.createScaledBitmap(src, targetW, targetH, true)
-                  } else {
-                      src
-                  }
+              fun count(): Int = dir.listFiles()?.count { it.extension == "jpg" } ?: 0
 
-                  val name = "img_${System.currentTimeMillis()}.jpg"
-                  val outFile = File(cacheFolder, name)
+              fun saveSample(bitmap: Bitmap, tag: String) {
                   try {
-                      FileOutputStream(outFile).use { fos ->
-                          scaled.compress(Bitmap.CompressFormat.JPEG, 75, fos)
+                      val scaled = Bitmap.createScaledBitmap(bitmap, 640, 360, true)
+                      val file = File(dir, "${tag}_${System.currentTimeMillis()}.jpg")
+                      FileOutputStream(file).use { out ->
+                          scaled.compress(Bitmap.CompressFormat.JPEG, 75, out)
                       }
-                  } finally {
-                      if (scaled !== src) scaled.recycle()
-                  }
-                  return getCount()
+                      if (scaled !== bitmap) scaled.recycle()
+                  } catch (_: Throwable) {}
               }
 
-              fun exportZipToDownloads(): Pair<Boolean, String> {
-                  val files = cacheFolder.listFiles { f -> f.isFile && f.name.endsWith(".jpg") }
-                  if (files == null || files.isEmpty()) {
-                      return Pair(false, "Chưa có ảnh nào để đóng gói!")
-                  }
+              fun exportZipToDownloads(): String {
+                  val files = dir.listFiles()?.filter { it.extension == "jpg" } ?: emptyList()
+                  if (files.isEmpty()) return "Chưa có ảnh mẫu nào!"
 
-                  val stamp = SimpleDateFormat("MMdd_HHmm", Locale.US).format(Date())
-                  val zipName = "DailyNotes_Data_${stamp}_${files.size}anh.zip"
-
+                  val fileName = "fish_dataset_${System.currentTimeMillis() / 1000}.zip"
                   return try {
-                      var totalBytes = 0L
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                           val values = ContentValues().apply {
-                              put(MediaStore.Downloads.DISPLAY_NAME, zipName)
+                              put(MediaStore.Downloads.DISPLAY_NAME, fileName)
                               put(MediaStore.Downloads.MIME_TYPE, "application/zip")
                               put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                           }
                           val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                              ?: return Pair(false, "Không tạo được file trong Downloads")
-
+                              ?: return "Không tạo được file ZIP"
                           context.contentResolver.openOutputStream(uri)?.use { os ->
                               ZipOutputStream(os).use { zos ->
-                                  val buf = ByteArray(8192)
-                                  files.forEach { file ->
-                                      zos.putNextEntry(ZipEntry(file.name))
-                                      FileInputStream(file).use { fis ->
-                                          var len: Int
-                                          while (fis.read(buf).also { len = it } > 0) {
-                                              zos.write(buf, 0, len)
-                                              totalBytes += len
-                                          }
-                                      }
+                                  files.forEach { f ->
+                                      zos.putNextEntry(ZipEntry(f.name))
+                                      FileInputStream(f).use { it.copyTo(zos) }
                                       zos.closeEntry()
                                   }
                               }
                           }
                       } else {
-                          val dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                          if (!dlDir.exists()) dlDir.mkdirs()
-                          val outZip = File(dlDir, zipName)
-                          ZipOutputStream(FileOutputStream(outZip)).use { zos ->
-                              val buf = ByteArray(8192)
-                              files.forEach { file ->
-                                  zos.putNextEntry(ZipEntry(file.name))
-                                  FileInputStream(file).use { fis ->
-                                      var len: Int
-                                      while (fis.read(buf).also { len = it } > 0) {
-                                          zos.write(buf, 0, len)
-                                          totalBytes += len
-                                      }
-                                  }
+                          val dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                          val outFile = File(dl, fileName)
+                          ZipOutputStream(FileOutputStream(outFile)).use { zos ->
+                              files.forEach { f ->
+                                  zos.putNextEntry(ZipEntry(f.name))
+                                  FileInputStream(f).use { it.copyTo(zos) }
                                   zos.closeEntry()
                               }
                           }
                       }
-
-                      // Xóa ảnh tạm sau khi đã nén xong
+                      val total = files.size
                       files.forEach { it.delete() }
-                      val mb = totalBytes / (1024.0 * 1024.0)
-                      Pair(true, "Đã lưu Downloads/$zipName (%.1f MB)".format(mb))
+                      "Đã xuất $total ảnh -> Download/$fileName"
                   } catch (e: Throwable) {
-                      Pair(false, "Lỗi nén ZIP: ${e.message}")
+                      "Lỗi xuất ZIP: ${e.message}"
                   }
               }
           }
@@ -333,9 +346,7 @@ jobs:
                   val z = event.values[2]
 
                   if (!initialized) {
-                      gx = x
-                      gy = y
-                      gz = z
+                      gx = x; gy = y; gz = z
                       initialized = true
                       return
                   }
@@ -350,9 +361,7 @@ jobs:
                   val lz = z - gz
                   val mag = sqrt(lx * lx + ly * ly + lz * lz)
 
-                  if (mag > windowPeak) {
-                      windowPeak = mag
-                  }
+                  if (mag > windowPeak) windowPeak = mag
               }
 
               override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -363,40 +372,27 @@ jobs:
           package com.vn.daily.notes
 
           import android.graphics.Bitmap
-          import android.graphics.Color
-          import android.graphics.Rect
           import kotlinx.coroutines.*
           import kotlin.random.Random
 
           class NoteEngine(
               private val getScreenshot: () -> Bitmap?,
               private val consumeVibration: () -> Float,
+              private val collector: DatasetCollector,
               private val primaryPos: () -> Pair<Float, Float>,
-              private val secondaryPos: () -> Pair<Float, Float>,
-              private val topBox: () -> Rect,
-              private val bottomBox: () -> Rect,
+              private val bagPos: () -> Pair<Float, Float>,
               private val onStatusUpdate: (String) -> Unit
           ) {
-              companion object {
-                  const val MODE_VIB_ONLY = 0
-                  const val MODE_HYBRID = 1
-                  const val MODE_VISUAL_ONLY = 2
-              }
-
               private var job: Job? = null
               @Volatile private var isRunning = false
-              @Volatile var minLevel: Int = 0
-              @Volatile var detectMode: Int = MODE_VIB_ONLY
-
-              private val shadowThresholds = floatArrayOf(
-                  0.00f, 0.03f, 0.06f, 0.10f, 0.15f, 0.22f, 0.30f
-              )
+              @Volatile var isCollecting: Boolean = false
 
               fun start() {
                   if (isRunning) return
                   isRunning = true
                   job = CoroutineScope(Dispatchers.Default).launch {
                       while (isActive && isRunning) {
+                          // 1. Quăng cần
                           onStatusUpdate("Quăng cần...")
                           val (cx, cy) = primaryPos()
                           val err = ShizukuHelper.humanTap(cx, cy)
@@ -407,158 +403,151 @@ jobs:
                           }
                           delay(Random.nextLong(1150L, 1400L))
 
-                          val rTop = topBox()
-                          val rBot = bottomBox()
-                          var baseTopGrid: IntArray? = null
-                          var baseWaterLuma = 120f
-                          var maxIdleVib = 0f
-                          var maxWaterNoise = 0
-
-                          consumeVibration()
-                          val firstFrame = getScreenshot()
-                          if (firstFrame != null) {
+                          // 2. Kiểm tra nhanh bằng OCR xem có bảng báo hỏng cần không
+                          val checkFrame = getScreenshot()
+                          if (checkFrame != null) {
                               try {
-                                  if (detectMode != MODE_VIB_ONLY) {
-                                      baseTopGrid = sampleLumaGrid(firstFrame, rTop, step = 3)
-                                  }
-                                  if (minLevel > 0) {
-                                      baseWaterLuma = computeAverageLuma(firstFrame, rBot)
+                                  val brokenPos = OcrHelper.findKeywordCenter(
+                                      checkFrame,
+                                      listOf("sua", "hong", "do ben", "repair")
+                                  )
+                                  if (brokenPos != null) {
+                                      runAutoRepairFlow()
+                                      continue
                                   }
                               } finally {
-                                  firstFrame.recycle()
+                                  checkFrame.recycle()
                               }
                           }
 
-                          onStatusUpdate("Tự đo môi trường...")
-                          repeat(7) {
+                          // 3. Tự đo độ rung nền (700ms)
+                          consumeVibration()
+                          var maxIdleVib = 0f
+                          repeat(6) {
                               if (!isActive || !isRunning) return@repeat
                               delay(110L)
                               val v = consumeVibration()
                               if (v > maxIdleVib) maxIdleVib = v
-
-                              if (detectMode != MODE_VIB_ONLY && baseTopGrid != null) {
-                                  val f = getScreenshot()
-                                  if (f != null) {
-                                      try {
-                                          val noise = countClusteredBrightSpikes(f, rTop, baseTopGrid!!, step = 3)
-                                          if (noise > maxWaterNoise) maxWaterNoise = noise
-                                      } finally {
-                                          f.recycle()
-                                      }
-                                  }
-                              }
                           }
-
                           val autoVibThresh = (maxIdleVib * 2.5f + 0.55f).coerceIn(0.65f, 5.0f)
-                          val autoVisualThresh = (maxWaterNoise * 2 + 16).coerceIn(18, 120)
 
+                          // 4. Chờ cá cắn bằng cảm biến rung + Tự thu mẫu ảnh (nếu bật)
                           val startTime = System.currentTimeMillis()
+                          var lastSampleTime = 0L
                           var triggered = false
-                          var triggerReason = ""
-                          var skipped = false
-                          var approved = (minLevel == 0)
-
-                          var detectStart = 0L
-                          var peakShadow = 0f
-                          var vibHitStreak = 0
+                          var vibStreak = 0
 
                           while (isActive && isRunning && (System.currentTimeMillis() - startTime < 22_000L)) {
                               val vib = consumeVibration()
-                              val useVib = (detectMode == MODE_VIB_ONLY || detectMode == MODE_HYBRID)
-                              val useVis = (detectMode == MODE_VISUAL_ONLY || detectMode == MODE_HYBRID)
 
-                              if (useVib && approved) {
-                                  if (vib >= autoVibThresh) {
-                                      vibHitStreak++
-                                      if (vib >= autoVibThresh * 1.5f || vibHitStreak >= 2) {
-                                          triggered = true
-                                          triggerReason = "RUNG %.2f".format(vib)
-                                          break
-                                      }
-                                  } else {
-                                      vibHitStreak = 0
+                              // Nếu đang bật Thu mẫu AI: chụp bóng cá mỗi 2.5 giây
+                              val now = System.currentTimeMillis()
+                              if (isCollecting && now - lastSampleTime >= 2500L) {
+                                  lastSampleTime = now
+                                  getScreenshot()?.let { bmp ->
+                                      try { collector.saveSample(bmp, "fish") } finally { bmp.recycle() }
                                   }
                               }
 
-                              var spikeCount = 0
-                              if (useVis || (!approved && minLevel > 0)) {
-                                  val frame = getScreenshot()
-                                  if (frame != null) {
-                                      try {
-                                          if (useVis && baseTopGrid != null) {
-                                              spikeCount = countClusteredBrightSpikes(frame, rTop, baseTopGrid, step = 3)
-                                              if (approved && spikeCount >= autoVisualThresh) {
-                                                  triggered = true
-                                                  triggerReason = "DẤU ! ($spikeCount/$autoVisualThresh)"
-                                                  break
-                                              }
+                              if (vib >= autoVibThresh) {
+                                  vibStreak++
+                                  if (vib >= autoVibThresh * 1.5f || vibStreak >= 2) {
+                                      if (isCollecting) {
+                                          getScreenshot()?.let { bmp ->
+                                              try { collector.saveSample(bmp, "bite") } finally { bmp.recycle() }
                                           }
-
-                                          if (!approved && minLevel > 0) {
-                                              val ratio = measureDarkRatio(frame, rBot, baseWaterLuma)
-                                              if (ratio >= 0.025f) {
-                                                  if (detectStart == 0L) {
-                                                      detectStart = System.currentTimeMillis()
-                                                      peakShadow = ratio
-                                                  } else if (ratio > peakShadow) {
-                                                      peakShadow = ratio
-                                                  }
-                                                  if (System.currentTimeMillis() - detectStart >= 650L) {
-                                                      val required = shadowThresholds[minLevel.coerceIn(0, 6)]
-                                                      val peakPct = (peakShadow * 100).toInt()
-                                                      if (peakShadow < required) {
-                                                          onStatusUpdate("Bóng $peakPct% nhỏ -> Bỏ!")
-                                                          skipped = true
-                                                          break
-                                                      } else {
-                                                          approved = true
-                                                      }
-                                                  }
-                                              }
-                                          }
-                                      } finally {
-                                          frame.recycle()
                                       }
+                                      triggered = true
+                                      break
                                   }
+                              } else {
+                                  vibStreak = 0
                               }
 
-                              val vStr = "%.1f/%.1f".format(vib, autoVibThresh)
-                              val status = when (detectMode) {
-                                  MODE_VIB_ONLY -> "Auto-Rung: $vStr"
-                                  MODE_VISUAL_ONLY -> "Auto-!: $spikeCount/$autoVisualThresh"
-                                  else -> "Rung:$vStr | !:$spikeCount/$autoVisualThresh"
-                              }
-                              onStatusUpdate(if (approved) "Chờ cá | $status" else "Lọc B$minLevel+ | $status")
+                              val recTxt = if (isCollecting) " | Mẫu:${collector.count()}" else ""
+                              onStatusUpdate("Chờ rung: %.1f/%.1f%s".format(vib, autoVibThresh, recTxt))
                               delay(45L)
                           }
 
                           if (!isRunning) break
 
-                          if (skipped) {
-                              val (rx, ry) = primaryPos()
-                              ShizukuHelper.humanTap(rx, ry)
-                              delay(Random.nextLong(850L, 1150L))
-                              continue
-                          }
-
                           if (triggered) {
-                              onStatusUpdate("GIẬT CẦN ($triggerReason)")
-                              delay(Random.nextLong(50L, 120L))
+                              onStatusUpdate("CẮN CÂU! Đang giật...")
+                              delay(Random.nextLong(50L, 110L))
                               val (px, py) = primaryPos()
                               ShizukuHelper.humanTap(px, py)
 
-                              delay(Random.nextLong(3000L, 3400L))
-
-                              onStatusUpdate("Cất cá...")
-                              val (sx, sy) = secondaryPos()
-                              ShizukuHelper.humanTap(sx, sy)
+                              // 5. Chờ bảng kết quả cá và dùng OCR tự tìm chữ "Bảo quản"
+                              onStatusUpdate("Đợi cất cá (OCR)...")
+                              delay(2400L)
+                              var stored = false
+                              repeat(6) {
+                                  if (!isActive || !isRunning || stored) return@repeat
+                                  val f = getScreenshot()
+                                  if (f != null) {
+                                      try {
+                                          val keepPos = OcrHelper.findKeywordCenter(
+                                              f,
+                                              listOf("bao quan", "cat", "store", "keep")
+                                          )
+                                          if (keepPos != null) {
+                                              onStatusUpdate("OCR thấy 'Bảo quản' -> Bấm!")
+                                              ShizukuHelper.humanTap(keepPos.first, keepPos.second)
+                                              stored = true
+                                          }
+                                      } finally {
+                                          f.recycle()
+                                      }
+                                  }
+                                  if (!stored) delay(450L)
+                              }
                               delay(Random.nextLong(700L, 950L))
                           } else {
-                              onStatusUpdate("Quá 22s, quăng lại...")
-                              delay(450L)
+                              onStatusUpdate("Quá 22s, kiểm tra cần...")
+                              delay(400L)
                           }
                       }
                       onStatusUpdate("Đã dừng")
+                  }
+              }
+
+              private suspend fun runAutoRepairFlow() {
+                  onStatusUpdate("Phát hiện hỏng cần! Đang mở Balo...")
+                  val (bx, by) = bagPos()
+                  ShizukuHelper.humanTap(bx, by)
+                  delay(1200L)
+
+                  // Tìm chữ "Sửa" trong Balo
+                  repeat(4) {
+                      val f = getScreenshot() ?: return@repeat
+                      try {
+                          val repairBtn = OcrHelper.findKeywordCenter(f, listOf("sua", "repair"))
+                          if (repairBtn != null) {
+                              onStatusUpdate("OCR thấy 'Sửa' -> Bấm!")
+                              ShizukuHelper.humanTap(repairBtn.first, repairBtn.second)
+                              delay(1000L)
+                              // Tìm chữ "Xác nhận" / "Đồng ý" / "OK"
+                              val f2 = getScreenshot()
+                              if (f2 != null) {
+                                  try {
+                                      val okBtn = OcrHelper.findKeywordCenter(
+                                          f2,
+                                          listOf("xac nhan", "dong y", "ok", "confirm")
+                                      )
+                                      if (okBtn != null) {
+                                          ShizukuHelper.humanTap(okBtn.first, okBtn.second)
+                                          delay(900L)
+                                      }
+                                  } finally {
+                                      f2.recycle()
+                                  }
+                              }
+                              return
+                          }
+                      } finally {
+                          f.recycle()
+                      }
+                      delay(500L)
                   }
               }
 
@@ -566,110 +555,6 @@ jobs:
                   isRunning = false
                   job?.cancel()
                   onStatusUpdate("Đã dừng")
-              }
-
-              private fun sampleLumaGrid(bitmap: Bitmap, rect: Rect, step: Int): IntArray {
-                  val left = rect.left.coerceIn(0, bitmap.width - 1)
-                  val top = rect.top.coerceIn(0, bitmap.height - 1)
-                  val right = rect.right.coerceIn(left + 1, bitmap.width)
-                  val bottom = rect.bottom.coerceIn(top + 1, bitmap.height)
-
-                  val cols = ((right - left) + step - 1) / step
-                  val rows = ((bottom - top) + step - 1) / step
-                  val grid = IntArray(cols * rows)
-                  var idx = 0
-                  var y = top
-                  while (y < bottom) {
-                      var x = left
-                      while (x < right) {
-                          val p = bitmap.getPixel(x, y)
-                          grid[idx++] = ((299 * Color.red(p) + 587 * Color.green(p) + 114 * Color.blue(p)) / 1000)
-                          x += step
-                      }
-                      y += step
-                  }
-                  return grid
-              }
-
-              private fun countClusteredBrightSpikes(bitmap: Bitmap, rect: Rect, baseGrid: IntArray, step: Int): Int {
-                  val left = rect.left.coerceIn(0, bitmap.width - 1)
-                  val top = rect.top.coerceIn(0, bitmap.height - 1)
-                  val right = rect.right.coerceIn(left + 1, bitmap.width)
-                  val bottom = rect.bottom.coerceIn(top + 1, bitmap.height)
-
-                  val cols = ((right - left) + step - 1) / step
-                  val rows = ((bottom - top) + step - 1) / step
-                  val mask = BooleanArray(cols * rows)
-
-                  var idx = 0
-                  var y = top
-                  while (y < bottom && idx < baseGrid.size && idx < mask.size) {
-                      var x = left
-                      while (x < right && idx < baseGrid.size && idx < mask.size) {
-                          val p = bitmap.getPixel(x, y)
-                          val luma = (299 * Color.red(p) + 587 * Color.green(p) + 114 * Color.blue(p)) / 1000
-                          if (luma - baseGrid[idx] >= 42 && luma >= 180) {
-                              mask[idx] = true
-                          }
-                          idx++
-                          x += step
-                      }
-                      y += step
-                  }
-
-                  var clustered = 0
-                  for (r in 0 until rows) {
-                      for (c in 0 until cols) {
-                          val i = r * cols + c
-                          if (!mask[i]) continue
-                          val hasNeighbor =
-                              (c + 1 < cols && mask[i + 1]) ||
-                              (c - 1 >= 0 && mask[i - 1]) ||
-                              (r + 1 < rows && mask[i + cols]) ||
-                              (r - 1 >= 0 && mask[i - cols])
-                          if (hasNeighbor) clustered++
-                      }
-                  }
-                  return clustered
-              }
-
-              private fun computeAverageLuma(bitmap: Bitmap, rect: Rect): Float {
-                  val left = (rect.left + 6).coerceIn(0, bitmap.width - 1)
-                  val top = (rect.top + 6).coerceIn(0, bitmap.height - 1)
-                  val right = (rect.right - 6).coerceIn(left + 1, bitmap.width)
-                  val bottom = (rect.bottom - 6).coerceIn(top + 1, bitmap.height)
-
-                  var sumLuma = 0f
-                  var count = 0
-                  for (y in top until bottom step 4) {
-                      for (x in left until right step 4) {
-                          val p = bitmap.getPixel(x, y)
-                          sumLuma += 0.299f * Color.red(p) + 0.587f * Color.green(p) + 0.114f * Color.blue(p)
-                          count++
-                      }
-                  }
-                  return if (count > 0) sumLuma / count else 120f
-              }
-
-              private fun measureDarkRatio(bitmap: Bitmap, rect: Rect, baseLuma: Float): Float {
-                  val left = (rect.left + 6).coerceIn(0, bitmap.width - 1)
-                  val top = (rect.top + 6).coerceIn(0, bitmap.height - 1)
-                  val right = (rect.right - 6).coerceIn(left + 1, bitmap.width)
-                  val bottom = (rect.bottom - 6).coerceIn(top + 1, bitmap.height)
-
-                  var darkPixels = 0
-                  var totalPixels = 0
-                  val darkCutoff = (baseLuma - 22f).coerceAtLeast(15f)
-
-                  for (y in top until bottom step 3) {
-                      for (x in left until right step 3) {
-                          val p = bitmap.getPixel(x, y)
-                          val luma = 0.299f * Color.red(p) + 0.587f * Color.green(p) + 0.114f * Color.blue(p)
-                          if (luma < darkCutoff) darkPixels++
-                          totalPixels++
-                      }
-                  }
-                  return if (totalPixels > 0) darkPixels.toFloat() / totalPixels else 0f
               }
           }
           EOF
@@ -703,7 +588,7 @@ jobs:
 
               private lateinit var windowManager: WindowManager
               private lateinit var notificationManager: NotificationManager
-              private lateinit var dataCollector: DataCollector
+              private lateinit var collector: DatasetCollector
               private val mainHandler = Handler(Looper.getMainLooper())
               private var mediaProjection: MediaProjection? = null
               private var virtualDisplay: VirtualDisplay? = null
@@ -717,29 +602,19 @@ jobs:
 
               private var controlPanel: LinearLayout? = null
               private var runStopBtn: Button? = null
-              private var modeBtn: TextView? = null
-              private var filterLabel: TextView? = null
-              private var autoSnapBtn: TextView? = null
-              private var zipBtn: TextView? = null
+              private var collectBtn: TextView? = null
               private var statusLine: TextView? = null
 
-              private var topBoxView: TextView? = null
-              private var bottomBoxView: TextView? = null
               private var primaryTargetView: TextView? = null
-              private var secondaryTargetView: TextView? = null
+              private var bagTargetView: TextView? = null
               private val viewParamsMap = mutableMapOf<View, WindowManager.LayoutParams>()
 
-              private var savedTopRect = Rect(400, 180, 680, 460)
-              private var savedBottomRect = Rect(350, 380, 770, 800)
               private var savedPrimaryPos = Pair(850f, 650f)
-              private var savedSecondaryPos = Pair(680f, 780f)
+              private var savedBagPos = Pair(920f, 220f)
 
               private var engine: NoteEngine? = null
-              private var autoSnapJob: Job? = null
               private var isRunning = false
-              private var isAutoSnapping = false
-              private var currentFilterLevel = 0
-              private var currentMode = NoteEngine.MODE_VIB_ONLY
+              private var isCollecting = false
 
               private val projectionCallback = object : MediaProjection.Callback() {
                   override fun onStop() {
@@ -753,8 +628,8 @@ jobs:
                   super.onCreate()
                   windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
                   notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                  dataCollector = DataCollector(this)
                   vibrationMonitor = VibrationMonitor(this)
+                  collector = DatasetCollector(this)
                   updateScreenMetrics()
                   loadSavedCoords()
                   createNotificationChannel()
@@ -775,8 +650,8 @@ jobs:
 
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
                   val notif = NotificationCompat.Builder(this, "notes_sync_channel")
-                      .setContentTitle("Daily Notes v7.1")
-                      .setContentText("Auto-Pilot + Thu thập dữ liệu AI")
+                      .setContentTitle("Daily Notes v8 OCR + Auto-Rung")
+                      .setContentText("Tự cất cá, tự sửa cần & thu mẫu AI")
                       .setSmallIcon(android.R.drawable.ic_menu_edit)
                       .setOngoing(true)
                       .build()
@@ -803,7 +678,7 @@ jobs:
                       vibrationMonitor?.start()
                       setupEngine()
                       setupControlPanel()
-                      showTargetBoxes()
+                      showTargetBadges()
                   }
 
                   return START_NOT_STICKY
@@ -865,166 +740,47 @@ jobs:
                   }
               }
 
-              private fun snapOneSample() {
-                  CoroutineScope(Dispatchers.IO).launch {
-                      val frame = captureLatestFrame()
-                      if (frame != null) {
-                          try {
-                              val cnt = dataCollector.saveSample(frame)
-                              mainHandler.post {
-                                  zipBtn?.text = "📦 ZIP ($cnt)"
-                                  statusLine?.text = "Đã lưu mẫu AI thứ $cnt (siêu nhẹ 640px)"
-                              }
-                          } finally {
-                              frame.recycle()
-                          }
-                      }
-                  }
-              }
-
-              private fun toggleAutoSnap() {
-                  isAutoSnapping = !isAutoSnapping
-                  if (isAutoSnapping) {
-                      autoSnapBtn?.text = "⏹ Dừng chụp"
-                      autoSnapBtn?.setTextColor(Color.parseColor("#D93025"))
-                      statusLine?.text = "Đang tự chụp ngầm 2 giây/tấm..."
-                      autoSnapJob = CoroutineScope(Dispatchers.IO).launch {
-                          while (isActive && isAutoSnapping) {
-                              val frame = captureLatestFrame()
-                              if (frame != null) {
-                                  try {
-                                      val cnt = dataCollector.saveSample(frame)
-                                      mainHandler.post {
-                                          zipBtn?.text = "📦 ZIP ($cnt)"
-                                          statusLine?.text = "Tự chụp AI: Đã lưu $cnt ảnh"
-                                      }
-                                  } finally {
-                                      frame.recycle()
-                                  }
-                              }
-                              delay(2000L)
-                          }
-                      }
-                  } else {
-                      autoSnapJob?.cancel()
-                      autoSnapJob = null
-                      autoSnapBtn?.text = "🔴 Tự chụp"
-                      autoSnapBtn?.setTextColor(Color.BLACK)
-                      statusLine?.text = "Đã dừng tự chụp (${dataCollector.getCount()} ảnh sẵn sàng nén)"
-                  }
-              }
-
-              private fun exportZip() {
-                  if (isAutoSnapping) toggleAutoSnap()
-                  statusLine?.text = "Đang đóng gói file ZIP..."
-                  CoroutineScope(Dispatchers.IO).launch {
-                      val (ok, msg) = dataCollector.exportZipToDownloads()
-                      mainHandler.post {
-                          zipBtn?.text = "📦 ZIP (${dataCollector.getCount()})"
-                          statusLine?.text = msg
-                          Toast.makeText(this@NoteSyncService, msg, Toast.LENGTH_LONG).show()
-                      }
-                  }
-              }
-
               private fun saveCoordsFromViews() {
-                  topBoxView?.let { savedTopRect = getRectOfView(it) }
-                  bottomBoxView?.let { savedBottomRect = getRectOfView(it) }
                   primaryTargetView?.let { savedPrimaryPos = getCenterOfView(it) }
-                  secondaryTargetView?.let { savedSecondaryPos = getCenterOfView(it) }
-
+                  bagTargetView?.let { savedBagPos = getCenterOfView(it) }
                   getSharedPreferences("notes_prefs", Context.MODE_PRIVATE).edit()
-                      .putInt("tl", savedTopRect.left).putInt("tt", savedTopRect.top)
-                      .putInt("tw", savedTopRect.width()).putInt("th", savedTopRect.height())
-                      .putInt("bl", savedBottomRect.left).putInt("bt", savedBottomRect.top)
-                      .putInt("bw", savedBottomRect.width()).putInt("bh", savedBottomRect.height())
                       .putFloat("px", savedPrimaryPos.first).putFloat("py", savedPrimaryPos.second)
-                      .putFloat("sx", savedSecondaryPos.first).putFloat("sy", savedSecondaryPos.second)
-                      .putInt("lvl", currentFilterLevel)
-                      .putInt("mode", currentMode)
+                      .putFloat("bx", savedBagPos.first).putFloat("by", savedBagPos.second)
                       .apply()
               }
 
               private fun loadSavedCoords() {
                   val sp = getSharedPreferences("notes_prefs", Context.MODE_PRIVATE)
-                  val tw = sp.getInt("tw", 280).coerceIn(100, 1000)
-                  val th = sp.getInt("th", 280).coerceIn(100, 1000)
-                  val tl = sp.getInt("tl", screenWidth / 2 - tw / 2)
-                  val tt = sp.getInt("tt", (screenHeight * 0.20).toInt())
-                  savedTopRect = Rect(tl, tt, tl + tw, tt + th)
-
-                  val bw = sp.getInt("bw", 420).coerceIn(120, 1000)
-                  val bh = sp.getInt("bh", 420).coerceIn(120, 1000)
-                  val bl = sp.getInt("bl", screenWidth / 2 - bw / 2)
-                  val bt = sp.getInt("bt", (screenHeight * 0.42).toInt())
-                  savedBottomRect = Rect(bl, bt, bl + bw, bt + bh)
-
                   savedPrimaryPos = Pair(
                       sp.getFloat("px", screenWidth * 0.82f),
                       sp.getFloat("py", screenHeight * 0.68f)
                   )
-                  savedSecondaryPos = Pair(
-                      sp.getFloat("sx", screenWidth * 0.65f),
-                      sp.getFloat("sy", screenHeight * 0.80f)
+                  savedBagPos = Pair(
+                      sp.getFloat("bx", screenWidth * 0.90f),
+                      sp.getFloat("by", screenHeight * 0.25f)
                   )
-                  currentFilterLevel = sp.getInt("lvl", 0)
-                  currentMode = sp.getInt("mode", NoteEngine.MODE_VIB_ONLY)
               }
 
-              private fun removeTargetBoxes() {
-                  listOfNotNull(topBoxView, bottomBoxView, primaryTargetView, secondaryTargetView).forEach {
+              private fun removeTargetBadges() {
+                  listOfNotNull(primaryTargetView, bagTargetView).forEach {
                       if (it.isAttachedToWindow) {
                           try { windowManager.removeView(it) } catch (_: Exception) {}
                       }
                       viewParamsMap.remove(it)
                   }
-                  topBoxView = null
-                  bottomBoxView = null
                   primaryTargetView = null
-                  secondaryTargetView = null
+                  bagTargetView = null
               }
 
-              private fun showTargetBoxes() {
-                  removeTargetBoxes()
-
-                  if (currentMode != NoteEngine.MODE_VIB_ONLY) {
-                      topBoxView = createScanBox("DẤU !", Color.RED)
-                      addDraggableView(topBoxView!!, savedTopRect.width(), savedTopRect.height(), savedTopRect.left, savedTopRect.top)
-                  }
-
-                  if (currentFilterLevel > 0) {
-                      bottomBoxView = createScanBox("BÓNG CÁ", Color.CYAN)
-                      addDraggableView(bottomBoxView!!, savedBottomRect.width(), savedBottomRect.height(), savedBottomRect.left, savedBottomRect.top)
-                  }
-
+              private fun showTargetBadges() {
+                  removeTargetBadges()
                   primaryTargetView = createTargetBadge("CÂU", Color.parseColor("#CC007AFF"))
                   addDraggableView(primaryTargetView!!, 110, 110, (savedPrimaryPos.first - 55).toInt(), (savedPrimaryPos.second - 55).toInt())
 
-                  secondaryTargetView = createTargetBadge("CẤT", Color.parseColor("#CC34C759"))
-                  addDraggableView(secondaryTargetView!!, 110, 110, (savedSecondaryPos.first - 55).toInt(), (savedSecondaryPos.second - 55).toInt())
+                  bagTargetView = createTargetBadge("BALO", Color.parseColor("#CCFF9500"))
+                  addDraggableView(bagTargetView!!, 100, 100, (savedBagPos.first - 50).toInt(), (savedBagPos.second - 50).toInt())
 
                   clampOverlayPositions()
-              }
-
-              private fun modeTitle(mode: Int): String = when (mode) {
-                  NoteEngine.MODE_VIB_ONLY -> "Rung"
-                  NoteEngine.MODE_HYBRID -> "Rung+!"
-                  else -> "Chỉ !"
-              }
-
-              private fun createScanBox(label: String, strokeColor: Int): TextView {
-                  return TextView(this).apply {
-                      text = label
-                      textSize = 11f
-                      setTypeface(null, Typeface.BOLD)
-                      setTextColor(strokeColor)
-                      gravity = Gravity.TOP or Gravity.START
-                      setPadding(10, 6, 10, 6)
-                      background = GradientDrawable().apply {
-                          setColor(Color.TRANSPARENT)
-                          setStroke(6, strokeColor)
-                      }
-                  }
               }
 
               private fun setupControlPanel() {
@@ -1056,73 +812,45 @@ jobs:
                       setTextColor(Color.WHITE)
                       setBackgroundColor(Color.parseColor("#1A73E8"))
                       setPadding(14, 6, 14, 6)
-                      minWidth = 0
-                      minimumWidth = 0
-                      minHeight = 0
-                      minimumHeight = 0
+                      minWidth = 0; minimumWidth = 0
+                      minHeight = 0; minimumHeight = 0
                       setOnClickListener {
                           isRunning = !isRunning
                           if (isRunning) {
                               saveCoordsFromViews()
-                              removeTargetBoxes()
+                              removeTargetBadges()
                               text = "⏹ DỪNG"
                               setBackgroundColor(Color.parseColor("#D93025"))
-                              engine?.minLevel = currentFilterLevel
-                              engine?.detectMode = currentMode
+                              engine?.isCollecting = isCollecting
                               engine?.start()
                           } else {
                               engine?.stop()
                               text = "▶ CHẠY"
                               setBackgroundColor(Color.parseColor("#1A73E8"))
-                              showTargetBoxes()
+                              showTargetBadges()
                           }
                       }
                   }
 
-                  val mBtn = createSmallBtn(modeTitle(currentMode)) {
-                      currentMode = (currentMode + 1) % 3
-                      modeBtn?.text = modeTitle(currentMode)
-                      engine?.detectMode = currentMode
-                      if (!isRunning) {
-                          saveCoordsFromViews()
-                          showTargetBoxes()
+                  val cBtn = createSmallBtn("📸 Mẫu:Tắt") {
+                      isCollecting = !isCollecting
+                      engine?.isCollecting = isCollecting
+                      collectBtn?.text = if (isCollecting) "📸 Mẫu:BẬT" else "📸 Mẫu:Tắt"
+                      collectBtn?.setTextColor(if (isCollecting) Color.parseColor("#137333") else Color.BLACK)
+                  }.apply { textSize = 11f }
+                  collectBtn = cBtn
+
+                  val zipBtn = createSmallBtn("📦 ZIP") {
+                      CoroutineScope(Dispatchers.IO).launch {
+                          val msg = collector.exportZipToDownloads()
+                          withContext(Dispatchers.Main) {
+                              Toast.makeText(this@NoteSyncService, msg, Toast.LENGTH_LONG).show()
+                              statusLine?.text = msg
+                          }
                       }
                   }.apply {
-                      setTextColor(Color.parseColor("#137333"))
                       textSize = 11f
-                  }
-                  modeBtn = mBtn
-
-                  val minusBtn = createSmallBtn("-") {
-                      if (currentFilterLevel > 0) {
-                          currentFilterLevel--
-                          filterLabel?.text = if (currentFilterLevel == 0) "Hết" else "B$currentFilterLevel+"
-                          engine?.minLevel = currentFilterLevel
-                          if (!isRunning) {
-                              saveCoordsFromViews()
-                              showTargetBoxes()
-                          }
-                      }
-                  }
-
-                  val fLabel = TextView(this).apply {
-                      text = if (currentFilterLevel == 0) "Hết" else "B$currentFilterLevel+"
-                      textSize = 11f
-                      setTypeface(null, Typeface.BOLD)
-                      setTextColor(Color.BLACK)
-                  }
-                  filterLabel = fLabel
-
-                  val plusBtn = createSmallBtn("+") {
-                      if (currentFilterLevel < 6) {
-                          currentFilterLevel++
-                          filterLabel?.text = "B$currentFilterLevel+"
-                          engine?.minLevel = currentFilterLevel
-                          if (!isRunning) {
-                              saveCoordsFromViews()
-                              showTargetBoxes()
-                          }
-                      }
+                      setTextColor(Color.parseColor("#1A73E8"))
                   }
 
                   val closeBtn = createSmallBtn("✕") {
@@ -1133,34 +861,12 @@ jobs:
 
                   row1.addView(dragHandle)
                   row1.addView(runStopBtn)
-                  row1.addView(mBtn)
-                  row1.addView(minusBtn)
-                  row1.addView(fLabel)
-                  row1.addView(plusBtn)
+                  row1.addView(cBtn)
+                  row1.addView(zipBtn)
                   row1.addView(closeBtn)
 
-                  // Hàng 2: Thu thập dữ liệu AI siêu gọn (1 chạm chụp / tự chụp / đóng gói ZIP)
-                  val row2 = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_VERTICAL
-                      setPadding(4, 4, 4, 0)
-                  }
-
-                  val snapBtn = createSmallBtn("📸 Chụp") { snapOneSample() }.apply { textSize = 11f }
-                  val aSnapBtn = createSmallBtn("🔴 Tự chụp") { toggleAutoSnap() }.apply { textSize = 11f }
-                  autoSnapBtn = aSnapBtn
-                  val zBtn = createSmallBtn("📦 ZIP (${dataCollector.getCount()})") { exportZip() }.apply {
-                      textSize = 11f
-                      setTextColor(Color.parseColor("#1A73E8"))
-                  }
-                  zipBtn = zBtn
-
-                  row2.addView(snapBtn)
-                  row2.addView(aSnapBtn)
-                  row2.addView(zBtn)
-
                   val stLine = TextView(this).apply {
-                      text = "Bấm 🔴 Tự chụp khi câu để gom mẫu AI -> bấm 📦 ZIP"
+                      text = "Đặt CÂU & BALO -> Bấm CHẠY (OCR tự Cất & Sửa)"
                       textSize = 11f
                       setTextColor(Color.parseColor("#222222"))
                       setPadding(6, 4, 6, 2)
@@ -1168,7 +874,6 @@ jobs:
                   statusLine = stLine
 
                   panel.addView(row1)
-                  panel.addView(row2)
                   panel.addView(stLine)
 
                   val params = createOverlayParams(
@@ -1185,8 +890,8 @@ jobs:
               private fun clampOverlayPositions() {
                   viewParamsMap.forEach { (view, params) ->
                       if (view.isAttachedToWindow) {
-                          params.x = params.x.coerceIn(10, (screenWidth - 140).coerceAtLeast(10))
-                          params.y = params.y.coerceIn(10, (screenHeight - 140).coerceAtLeast(10))
+                          params.x = params.x.coerceIn(10, (screenWidth - 130).coerceAtLeast(10))
+                          params.y = params.y.coerceIn(10, (screenHeight - 130).coerceAtLeast(10))
                           try { windowManager.updateViewLayout(view, params) } catch (_: Exception) {}
                       }
                   }
@@ -1208,7 +913,7 @@ jobs:
                       text = label
                       gravity = Gravity.CENTER
                       setTextColor(Color.WHITE)
-                      textSize = 12f
+                      textSize = 11f
                       setTypeface(null, Typeface.BOLD)
                       background = GradientDrawable().apply {
                           shape = GradientDrawable.OVAL
@@ -1257,10 +962,8 @@ jobs:
                       override fun onTouch(v: View, event: MotionEvent): Boolean {
                           when (event.action) {
                               MotionEvent.ACTION_DOWN -> {
-                                  initialX = params.x
-                                  initialY = params.y
-                                  initialTouchX = event.rawX
-                                  initialTouchY = event.rawY
+                                  initialX = params.x; initialY = params.y
+                                  initialTouchX = event.rawX; initialTouchY = event.rawY
                                   moved = false
                                   return true
                               }
@@ -1289,26 +992,17 @@ jobs:
                   return Pair(loc[0] + view.width / 2f, loc[1] + view.height / 2f)
               }
 
-              private fun getRectOfView(view: View): Rect {
-                  val loc = IntArray(2)
-                  view.getLocationOnScreen(loc)
-                  return Rect(loc[0], loc[1], loc[0] + view.width, loc[1] + view.height)
-              }
-
               private fun setupEngine() {
                   engine = NoteEngine(
                       getScreenshot = { captureLatestFrame() },
                       consumeVibration = { vibrationMonitor?.consumePeak() ?: 0f },
+                      collector = collector,
                       primaryPos = { savedPrimaryPos },
-                      secondaryPos = { savedSecondaryPos },
-                      topBox = { savedTopRect },
-                      bottomBox = { savedBottomRect },
+                      bagPos = { savedBagPos },
                       onStatusUpdate = { msg ->
                           mainHandler.post { statusLine?.text = msg }
                       }
                   )
-                  engine?.minLevel = currentFilterLevel
-                  engine?.detectMode = currentMode
               }
 
               private fun createNotificationChannel() {
@@ -1325,7 +1019,6 @@ jobs:
               override fun onDestroy() {
                   super.onDestroy()
                   engine?.stop()
-                  autoSnapJob?.cancel()
                   vibrationMonitor?.stop()
                   synchronized(captureLock) {
                       virtualDisplay?.release()
@@ -1333,7 +1026,7 @@ jobs:
                   }
                   mediaProjection?.unregisterCallback(projectionCallback)
                   mediaProjection?.stop()
-                  removeTargetBoxes()
+                  removeTargetBadges()
                   controlPanel?.let {
                       if (it.isAttachedToWindow) {
                           try { windowManager.removeView(it) } catch (_: Exception) {}
@@ -1417,7 +1110,7 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "Daily Notes v7.1"
+                      text = "Daily Notes v8 OCR"
                       textSize = 24f
                       setTypeface(null, Typeface.BOLD)
                       setTextColor(Color.parseColor("#1A1A1A"))
@@ -1453,7 +1146,7 @@ jobs:
                       }
                   }
 
-                  val btnStart = createStepButton("3. Mở bảng điều khiển & Thu thập AI", "#1A73E8") {
+                  val btnStart = createStepButton("3. Mở bảng điều khiển v8", "#1A73E8") {
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                           ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                           != PackageManager.PERMISSION_GRANTED
@@ -1496,7 +1189,7 @@ jobs:
                       Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> "Sẵn sàng"
                       else -> "Chờ ủy quyền"
                   }
-                  statusView.text = "Trạng thái Shizuku: $shizukuText\nTích hợp Auto-Rung + Tự chụp & nén ZIP siêu nhẹ cho AI."
+                  statusView.text = "Trạng thái Shizuku: $shizukuText\nAuto-Rung + OCR tự bấm 'Bảo quản' & 'Sửa' + Xuất ZIP mẫu AI."
               }
 
               private fun createStepButton(label: String, bgHex: String = "#F1F3F4", onClick: () -> Unit): Button {
@@ -1537,5 +1230,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DailyNotes-v7.1-APK
+          name: DailyNotes-v8-APK
           path: app/build/outputs/apk/debug/app-debug.apk
