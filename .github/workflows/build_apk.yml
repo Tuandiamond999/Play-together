@@ -13,6 +13,11 @@ jobs:
         run: |
           mkdir -p app/src/main/java/com/vn/daily/notes
 
+          cat << 'EOF' > gradle.properties
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2048m
+          EOF
+
           cat << 'EOF' > settings.gradle
           pluginManagement {
               repositories {
