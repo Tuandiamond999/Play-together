@@ -1,4 +1,4 @@
-name: Build AutoFish v2 APK
+name: Build DailyNotes v4 APK
 
 on:
   push:
@@ -11,8 +11,7 @@ jobs:
     steps:
       - name: Generate Android Project Files
         run: |
-          mkdir -p app/src/main/java/com/example/autofish
-          mkdir -p app/src/main/res/xml
+          mkdir -p app/src/main/java/com/vn/daily/notes
 
           cat << 'EOF' > settings.gradle
           pluginManagement {
@@ -29,7 +28,7 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = "AutoFishHelper"
+          rootProject.name = "DailyNotes"
           include ':app'
           EOF
 
@@ -47,15 +46,15 @@ jobs:
           }
 
           android {
-              namespace 'com.example.autofish'
+              namespace 'com.vn.daily.notes'
               compileSdk 34
 
               defaultConfig {
-                  applicationId "com.example.autofish"
+                  applicationId "com.vn.daily.notes"
                   minSdk 26
                   targetSdk 34
-                  versionCode 2
-                  versionName "2.0"
+                  versionCode 4
+                  versionName "4.0"
               }
 
               buildTypes {
@@ -77,6 +76,8 @@ jobs:
               implementation 'androidx.appcompat:appcompat:1.6.1'
               implementation 'com.google.android.material:material:1.11.0'
               implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+              implementation 'dev.rikka.shizuku:api:13.1.5'
+              implementation 'dev.rikka.shizuku:provider:13.1.5'
           }
           EOF
 
@@ -91,7 +92,7 @@ jobs:
 
               <application
                   android:allowBackup="true"
-                  android:label="AutoFish &amp; Filter v2"
+                  android:label="Daily Notes"
                   android:theme="@style/Theme.MaterialComponents.Light.NoActionBar">
 
                   <activity
@@ -104,81 +105,67 @@ jobs:
                   </activity>
 
                   <service
-                      android:name=".AutoClickService"
-                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
-                      android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.accessibilityservice.AccessibilityService" />
-                      </intent-filter>
-                      <meta-data
-                          android:name="android.accessibilityservice"
-                          android:resource="@xml/accessibility_service_config" />
-                  </service>
-
-                  <service
-                      android:name=".ScreenMonitorService"
+                      android:name=".NoteSyncService"
                       android:foregroundServiceType="mediaProjection"
                       android:exported="false" />
+
+                  <provider
+                      android:name="rikka.shizuku.ShizukuProvider"
+                      android:authorities="${applicationId}.shizuku"
+                      android:multiprocess="false"
+                      android:enabled="true"
+                      android:exported="true"
+                      android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
               </application>
           </manifest>
           EOF
 
-          cat << 'EOF' > app/src/main/res/xml/accessibility_service_config.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-              android:accessibilityFeedbackType="feedbackGeneric"
-              android:canPerformGestures="true"
-              android:notificationTimeout="100" />
-          EOF
+          cat << 'EOF' > app/src/main/java/com/vn/daily/notes/ShizukuHelper.kt
+          package com.vn.daily.notes
 
-          cat << 'EOF' > app/src/main/java/com/example/autofish/AutoClickService.kt
-          package com.example.autofish
-
-          import android.accessibilityservice.AccessibilityService
-          import android.accessibilityservice.GestureDescription
-          import android.graphics.Path
-          import android.view.accessibility.AccessibilityEvent
+          import android.content.pm.PackageManager
+          import rikka.shizuku.Shizuku
           import kotlin.random.Random
 
-          class AutoClickService : AccessibilityService() {
+          object ShizukuHelper {
 
-              companion object {
-                  var instance: AutoClickService? = null
-              }
-
-              override fun onServiceConnected() {
-                  super.onServiceConnected()
-                  instance = this
-              }
-
-              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-              override fun onInterrupt() {}
-
-              override fun onDestroy() {
-                  super.onDestroy()
-                  instance = null
+              fun isReady(): Boolean {
+                  return try {
+                      Shizuku.pingBinder() &&
+                          Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+                  } catch (_: Throwable) {
+                      false
+                  }
               }
 
               fun humanTap(x: Float, y: Float) {
-                  val offsetX = Random.nextInt(-6, 7).toFloat()
-                  val offsetY = Random.nextInt(-6, 7).toFloat()
-                  val duration = Random.nextLong(45L, 95L)
+                  if (!isReady()) return
+                  val x1 = (x + Random.nextInt(-5, 6)).toInt().coerceAtLeast(1)
+                  val y1 = (y + Random.nextInt(-5, 6)).toInt().coerceAtLeast(1)
+                  val x2 = (x1 + Random.nextInt(-2, 3)).coerceAtLeast(1)
+                  val y2 = (y1 + Random.nextInt(-2, 3)).coerceAtLeast(1)
+                  val dur = Random.nextInt(55, 96)
 
-                  val path = Path().apply {
-                      moveTo(x + offsetX, y + offsetY)
+                  val cmd = "input swipe $x1 $y1 $x2 $y2 $dur"
+                  try {
+                      val method = Shizuku::class.java.getDeclaredMethod(
+                          "newProcess",
+                          Array<String>::class.java,
+                          Array<String>::class.java,
+                          String::class.java
+                      )
+                      method.isAccessible = true
+                      val process = method.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
+                      process.waitFor()
+                      process.destroy()
+                  } catch (_: Throwable) {
                   }
-
-                  val gesture = GestureDescription.Builder()
-                      .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
-                      .build()
-
-                  dispatchGesture(gesture, null, null)
               }
           }
           EOF
 
-          cat << 'EOF' > app/src/main/java/com/example/autofish/FishDetector.kt
-          package com.example.autofish
+          cat << 'EOF' > app/src/main/java/com/vn/daily/notes/NoteEngine.kt
+          package com.vn.daily.notes
 
           import android.graphics.Bitmap
           import android.graphics.Color
@@ -186,19 +173,19 @@ jobs:
           import kotlinx.coroutines.*
           import kotlin.random.Random
 
-          class FishDetector(
+          class NoteEngine(
               private val getScreenshot: () -> Bitmap?,
-              private val fishBtnPos: () -> Pair<Float, Float>,
-              private val storeBtnPos: () -> Pair<Float, Float>,
-              private val exclamationBox: () -> Rect,
-              private val shadowBox: () -> Rect,
+              private val primaryPos: () -> Pair<Float, Float>,
+              private val secondaryPos: () -> Pair<Float, Float>,
+              private val topBox: () -> Rect,
+              private val bottomBox: () -> Rect,
               private val onStatusUpdate: (String) -> Unit
           ) {
               private var job: Job? = null
               @Volatile private var isRunning = false
-              @Volatile var minShadowLevel: Int = 0
+              @Volatile var minLevel: Int = 0
 
-              private val shadowThresholds = floatArrayOf(
+              private val thresholds = floatArrayOf(
                   0.00f, 0.05f, 0.10f, 0.16f, 0.23f, 0.32f, 0.42f
               )
 
@@ -207,17 +194,17 @@ jobs:
                   isRunning = true
                   job = CoroutineScope(Dispatchers.Default).launch {
                       while (isActive && isRunning) {
-                          onStatusUpdate("Đang quăng cần...")
-                          val (castX, castY) = fishBtnPos()
-                          AutoClickService.instance?.humanTap(castX, castY)
-                          delay(Random.nextLong(1800L, 2200L))
+                          onStatusUpdate("Quăng cần...")
+                          val (cx, cy) = primaryPos()
+                          ShizukuHelper.humanTap(cx, cy)
+                          delay(Random.nextLong(1800L, 2250L))
 
-                          var waterBaseLuma = 120f
-                          if (minShadowLevel > 0) {
+                          var baseLuma = 120f
+                          if (minLevel > 0) {
                               val baseFrame = getScreenshot()
                               if (baseFrame != null) {
                                   try {
-                                      waterBaseLuma = computeAverageLuma(baseFrame, shadowBox())
+                                      baseLuma = computeAverageLuma(baseFrame, bottomBox())
                                   } finally {
                                       baseFrame.recycle()
                                   }
@@ -225,55 +212,57 @@ jobs:
                           }
 
                           val startTime = System.currentTimeMillis()
-                          var biteDetected = false
-                          var skippedSmallFish = false
-                          var shadowApproved = (minShadowLevel == 0)
+                          var triggered = false
+                          var skipped = false
+                          var approved = (minLevel == 0)
 
-                          var shadowDetectStart = 0L
-                          var peakShadowRatio = 0f
-
-                          onStatusUpdate(
-                              if (minShadowLevel == 0) "Đang chờ dấu !..."
-                              else "Đang dò bóng (Lọc >= B$minShadowLevel)..."
-                          )
+                          var detectStart = 0L
+                          var peakRatio = 0f
 
                           while (isActive && isRunning && (System.currentTimeMillis() - startTime < 35_000L)) {
                               val frame = getScreenshot()
                               if (frame != null) {
                                   try {
-                                      if (shadowApproved && hasExclamationMark(frame, exclamationBox())) {
-                                          biteDetected = true
+                                      val whiteRatio = measureWhiteRatio(frame, topBox())
+                                      val whitePct = (whiteRatio * 100).toInt()
+
+                                      if (approved && whiteRatio in 0.06f..0.45f) {
+                                          triggered = true
                                           break
                                       }
 
-                                      if (!shadowApproved && minShadowLevel > 0) {
-                                          val ratio = measureShadowRatio(frame, shadowBox(), waterBaseLuma)
-                                          val percent = (ratio * 100).toInt()
+                                      if (!approved && minLevel > 0) {
+                                          val ratio = measureDarkRatio(frame, bottomBox(), baseLuma)
+                                          val darkPct = (ratio * 100).toInt()
 
                                           if (ratio >= 0.035f) {
-                                              if (shadowDetectStart == 0L) {
-                                                  shadowDetectStart = System.currentTimeMillis()
-                                                  peakShadowRatio = ratio
-                                              } else if (ratio > peakShadowRatio) {
-                                                  peakShadowRatio = ratio
+                                              if (detectStart == 0L) {
+                                                  detectStart = System.currentTimeMillis()
+                                                  peakRatio = ratio
+                                              } else if (ratio > peakRatio) {
+                                                  peakRatio = ratio
                                               }
 
-                                              if (System.currentTimeMillis() - shadowDetectStart >= 700L) {
-                                                  val required = shadowThresholds[minShadowLevel.coerceIn(0, 6)]
-                                                  val peakPercent = (peakShadowRatio * 100).toInt()
+                                              if (System.currentTimeMillis() - detectStart >= 700L) {
+                                                  val required = thresholds[minLevel.coerceIn(0, 6)]
+                                                  val peakPct = (peakRatio * 100).toInt()
 
-                                                  if (peakShadowRatio < required) {
-                                                      onStatusUpdate("Bóng $peakPercent% (Nhỏ) -> Bỏ qua!")
-                                                      skippedSmallFish = true
+                                                  if (peakRatio < required) {
+                                                      onStatusUpdate("Bóng $peakPct% nhỏ -> Bỏ qua")
+                                                      skipped = true
                                                       break
                                                   } else {
-                                                      shadowApproved = true
-                                                      onStatusUpdate("Bóng $peakPercent% (Đạt) -> Chờ !...")
+                                                      approved = true
+                                                      onStatusUpdate("Bóng $peakPct% đạt -> Chờ ! (W:$whitePct%)")
                                                   }
                                               } else {
-                                                  onStatusUpdate("Đang đo bóng: $percent%...")
+                                                  onStatusUpdate("Đo bóng: $darkPct% | W:$whitePct%")
                                               }
+                                          } else {
+                                              onStatusUpdate("Lọc >= B$minLevel | S:$darkPct% W:$whitePct%")
                                           }
+                                      } else {
+                                          onStatusUpdate("Bắt hết | Chờ ! (W:$whitePct%)")
                                       }
                                   } finally {
                                       frame.recycle()
@@ -284,25 +273,25 @@ jobs:
 
                           if (!isRunning) break
 
-                          if (skippedSmallFish) {
-                              val (cancelX, cancelY) = fishBtnPos()
-                              AutoClickService.instance?.humanTap(cancelX, cancelY)
+                          if (skipped) {
+                              val (rx, ry) = primaryPos()
+                              ShizukuHelper.humanTap(rx, ry)
                               delay(Random.nextLong(1200L, 1600L))
                               continue
                           }
 
-                          if (biteDetected) {
-                              onStatusUpdate("Cá cắn câu! Đang giật...")
-                              delay(Random.nextLong(140L, 340L))
-                              val (pullX, pullY) = fishBtnPos()
-                              AutoClickService.instance?.humanTap(pullX, pullY)
+                          if (triggered) {
+                              onStatusUpdate("Cắn câu! Đang giật...")
+                              delay(Random.nextLong(120L, 280L))
+                              val (px, py) = primaryPos()
+                              ShizukuHelper.humanTap(px, py)
 
-                              delay(Random.nextLong(3800L, 4600L))
+                              delay(Random.nextLong(3800L, 4500L))
 
-                              onStatusUpdate("Đang cất cá...")
-                              val (storeX, storeY) = storeBtnPos()
-                              AutoClickService.instance?.humanTap(storeX, storeY)
-                              delay(Random.nextLong(1200L, 1700L))
+                              onStatusUpdate("Cất cá...")
+                              val (sx, sy) = secondaryPos()
+                              ShizukuHelper.humanTap(sx, sy)
+                              delay(Random.nextLong(1200L, 1600L))
                           } else {
                               onStatusUpdate("Hết giờ chờ, quăng lại...")
                               delay(800L)
@@ -319,10 +308,10 @@ jobs:
               }
 
               private fun computeAverageLuma(bitmap: Bitmap, rect: Rect): Float {
-                  val left = (rect.left + 8).coerceIn(0, bitmap.width - 1)
-                  val top = (rect.top + 8).coerceIn(0, bitmap.height - 1)
-                  val right = (rect.right - 8).coerceIn(left + 1, bitmap.width)
-                  val bottom = (rect.bottom - 8).coerceIn(top + 1, bitmap.height)
+                  val left = (rect.left + 6).coerceIn(0, bitmap.width - 1)
+                  val top = (rect.top + 6).coerceIn(0, bitmap.height - 1)
+                  val right = (rect.right - 6).coerceIn(left + 1, bitmap.width)
+                  val bottom = (rect.bottom - 6).coerceIn(top + 1, bitmap.height)
 
                   var sumLuma = 0f
                   var count = 0
@@ -336,15 +325,15 @@ jobs:
                   return if (count > 0) sumLuma / count else 120f
               }
 
-              private fun measureShadowRatio(bitmap: Bitmap, rect: Rect, baseLuma: Float): Float {
-                  val left = (rect.left + 8).coerceIn(0, bitmap.width - 1)
-                  val top = (rect.top + 8).coerceIn(0, bitmap.height - 1)
-                  val right = (rect.right - 8).coerceIn(left + 1, bitmap.width)
-                  val bottom = (rect.bottom - 8).coerceIn(top + 1, bitmap.height)
+              private fun measureDarkRatio(bitmap: Bitmap, rect: Rect, baseLuma: Float): Float {
+                  val left = (rect.left + 6).coerceIn(0, bitmap.width - 1)
+                  val top = (rect.top + 6).coerceIn(0, bitmap.height - 1)
+                  val right = (rect.right - 6).coerceIn(left + 1, bitmap.width)
+                  val bottom = (rect.bottom - 6).coerceIn(top + 1, bitmap.height)
 
                   var darkPixels = 0
                   var totalPixels = 0
-                  val darkCutoff = (baseLuma - 26f).coerceAtLeast(15f)
+                  val darkCutoff = (baseLuma - 24f).coerceAtLeast(15f)
 
                   for (y in top until bottom step 3) {
                       for (x in left until right step 3) {
@@ -357,37 +346,36 @@ jobs:
                   return if (totalPixels > 0) darkPixels.toFloat() / totalPixels else 0f
               }
 
-              private fun hasExclamationMark(bitmap: Bitmap, rect: Rect): Boolean {
-                  val left = (rect.left + 8).coerceIn(0, bitmap.width - 1)
-                  val top = (rect.top + 8).coerceIn(0, bitmap.height - 1)
-                  val right = (rect.right - 8).coerceIn(left + 1, bitmap.width)
-                  val bottom = (rect.bottom - 8).coerceIn(top + 1, bitmap.height)
+              private fun measureWhiteRatio(bitmap: Bitmap, rect: Rect): Float {
+                  val left = (rect.left + 6).coerceIn(0, bitmap.width - 1)
+                  val top = (rect.top + 6).coerceIn(0, bitmap.height - 1)
+                  val right = (rect.right - 6).coerceIn(left + 1, bitmap.width)
+                  val bottom = (rect.bottom - 6).coerceIn(top + 1, bitmap.height)
 
                   var whitePixels = 0
                   var totalPixels = 0
                   for (y in top until bottom step 2) {
                       for (x in left until right step 2) {
                           val p = bitmap.getPixel(x, y)
-                          if (Color.red(p) > 235 && Color.green(p) > 235 && Color.blue(p) > 235) {
+                          if (Color.red(p) > 230 && Color.green(p) > 230 && Color.blue(p) > 230) {
                               whitePixels++
                           }
                           totalPixels++
                       }
                   }
-                  if (totalPixels == 0) return false
-                  val ratio = whitePixels.toFloat() / totalPixels
-                  return ratio in 0.07f..0.42f
+                  return if (totalPixels > 0) whitePixels.toFloat() / totalPixels else 0f
               }
           }
           EOF
 
-          cat << 'EOF' > app/src/main/java/com/example/autofish/ScreenMonitorService.kt
-          package com.example.autofish
+          cat << 'EOF' > app/src/main/java/com/vn/daily/notes/NoteSyncService.kt
+          package com.vn.daily.notes
 
           import android.app.*
           import android.content.Context
           import android.content.Intent
           import android.content.pm.ServiceInfo
+          import android.content.res.Configuration
           import android.graphics.*
           import android.graphics.drawable.GradientDrawable
           import android.hardware.display.DisplayManager
@@ -403,31 +391,44 @@ jobs:
           import android.widget.TextView
           import androidx.core.app.NotificationCompat
 
-          class ScreenMonitorService : Service() {
+          class NoteSyncService : Service() {
+
+              companion object {
+                  const val ACTION_STOP_AND_SHOW = "com.vn.daily.notes.STOP_SHOW"
+                  const val ACTION_CYCLE_FILTER = "com.vn.daily.notes.CYCLE_FILTER"
+                  const val ACTION_EXIT = "com.vn.daily.notes.EXIT"
+              }
 
               private lateinit var windowManager: WindowManager
+              private lateinit var notificationManager: NotificationManager
               private val mainHandler = Handler(Looper.getMainLooper())
               private var mediaProjection: MediaProjection? = null
               private var virtualDisplay: VirtualDisplay? = null
               private var imageReader: ImageReader? = null
 
-              private var screenWidth = 1080
-              private var screenHeight = 2400
+              @Volatile private var screenWidth = 1080
+              @Volatile private var screenHeight = 2400
               private var screenDensity = 320
+              private val captureLock = Any()
 
               private var controlPanel: LinearLayout? = null
-              private lateinit var startStopBtn: Button
-              private lateinit var filterLabel: TextView
-              private lateinit var statusText: TextView
+              private var filterLabel: TextView? = null
+              private var topBoxView: View? = null
+              private var bottomBoxView: View? = null
+              private var primaryTargetView: TextView? = null
+              private var secondaryTargetView: TextView? = null
+              private val viewParamsMap = mutableMapOf<View, WindowManager.LayoutParams>()
 
-              private var exclamationBoxView: View? = null
-              private var shadowBoxView: View? = null
-              private var castTargetView: TextView? = null
-              private var storeTargetView: TextView? = null
+              private var savedTopRect = Rect(400, 200, 530, 330)
+              private var savedBottomRect = Rect(400, 400, 600, 600)
+              private var savedPrimaryPos = Pair(850f, 650f)
+              private var savedSecondaryPos = Pair(680f, 780f)
 
-              private var fishDetector: FishDetector? = null
-              private var isAutoRunning = false
-              private var currentFilterLevel = 4
+              private var engine: NoteEngine? = null
+              private var isRunning = false
+              private var currentFilterLevel = 0
+              private var lastStatus = "Đang căn chỉnh vị trí"
+              private var lastNotifUpdate = 0L
 
               private val projectionCallback = object : MediaProjection.Callback() {
                   override fun onStop() {
@@ -440,21 +441,53 @@ jobs:
               override fun onCreate() {
                   super.onCreate()
                   windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                  notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                   updateScreenMetrics()
+                  loadSavedCoords()
                   createNotificationChannel()
               }
 
-              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-                  val notification = NotificationCompat.Builder(this, "autofish_channel")
-                      .setContentTitle("AutoFish & Filter v2 đang chạy")
-                      .setContentText("Bảng điều khiển nổi đang hiển thị")
-                      .setSmallIcon(android.R.drawable.ic_menu_compass)
-                      .build()
+              override fun onConfigurationChanged(newConfig: Configuration) {
+                  super.onConfigurationChanged(newConfig)
+                  mainHandler.postDelayed({
+                      val oldW = screenWidth
+                      val oldH = screenHeight
+                      updateScreenMetrics()
+                      if (oldW != screenWidth || oldH != screenHeight) {
+                          recreateVirtualDisplay()
+                          clampOverlayPositions()
+                      }
+                  }, 300L)
+              }
 
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  when (intent?.action) {
+                      ACTION_STOP_AND_SHOW -> {
+                          isRunning = false
+                          engine?.stop()
+                          showCalibrationOverlays()
+                          updateNotification("Đã dừng - Đang hiện khung căn chỉnh", force = true)
+                          return START_NOT_STICKY
+                      }
+                      ACTION_CYCLE_FILTER -> {
+                          currentFilterLevel = (currentFilterLevel + 1) % 7
+                          engine?.minLevel = currentFilterLevel
+                          filterLabel?.text = if (currentFilterLevel == 0) " Bắt hết " else " Bóng >= $currentFilterLevel "
+                          val txt = if (currentFilterLevel == 0) "Chế độ: Bắt hết" else "Chế độ: Lọc Bóng >= $currentFilterLevel"
+                          updateNotification(txt, force = true)
+                          return START_NOT_STICKY
+                      }
+                      ACTION_EXIT -> {
+                          stopSelf()
+                          return START_NOT_STICKY
+                      }
+                  }
+
+                  val notif = buildNotification("Đang căn chỉnh vị trí")
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                      startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                      startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
                   } else {
-                      startForeground(1, notification)
+                      startForeground(1, notif)
                   }
 
                   val resultCode = intent?.getIntExtra("RESULT_CODE", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
@@ -469,12 +502,50 @@ jobs:
                       val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                       mediaProjection = manager.getMediaProjection(resultCode, data)
                       mediaProjection?.registerCallback(projectionCallback, mainHandler)
-                      setupVirtualDisplay()
-                      setupFloatingViews()
-                      setupDetector()
+                      recreateVirtualDisplay()
+                      setupEngine()
+                      showCalibrationOverlays()
                   }
 
                   return START_NOT_STICKY
+              }
+
+              private fun buildNotification(status: String): Notification {
+                  val stopIntent = PendingIntent.getService(
+                      this, 1,
+                      Intent(this, NoteSyncService::class.java).setAction(ACTION_STOP_AND_SHOW),
+                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                  )
+                  val filterIntent = PendingIntent.getService(
+                      this, 2,
+                      Intent(this, NoteSyncService::class.java).setAction(ACTION_CYCLE_FILTER),
+                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                  )
+                  val exitIntent = PendingIntent.getService(
+                      this, 3,
+                      Intent(this, NoteSyncService::class.java).setAction(ACTION_EXIT),
+                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                  )
+
+                  val filterTitle = if (currentFilterLevel == 0) "Lọc: Tắt" else "Lọc: B$currentFilterLevel"
+                  return NotificationCompat.Builder(this, "notes_sync_channel")
+                      .setContentTitle(if (isRunning) "Daily Notes (Đang chạy ngầm)" else "Daily Notes (Căn chỉnh)")
+                      .setContentText(status)
+                      .setSmallIcon(android.R.drawable.ic_menu_edit)
+                      .setOngoing(true)
+                      .addAction(0, "Dừng & Hiện khung", stopIntent)
+                      .addAction(0, filterTitle, filterIntent)
+                      .addAction(0, "Thoát", exitIntent)
+                      .build()
+              }
+
+              private fun updateNotification(status: String, force: Boolean = false) {
+                  lastStatus = status
+                  val now = System.currentTimeMillis()
+                  if (force || now - lastNotifUpdate > 600L) {
+                      lastNotifUpdate = now
+                      notificationManager.notify(1, buildNotification(status))
+                  }
               }
 
               private fun updateScreenMetrics() {
@@ -486,97 +557,153 @@ jobs:
                   screenDensity = metrics.densityDpi
               }
 
-              private fun setupVirtualDisplay() {
-                  imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
-                  virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "AutoFishCapture",
-                      screenWidth, screenHeight, screenDensity,
-                      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                      imageReader?.surface, null, null
-                  )
-              }
-
-              private fun captureLatestFrame(): Bitmap? {
-                  val image = imageReader?.acquireLatestImage() ?: return null
-                  return try {
-                      val planes = image.planes
-                      val buffer = planes[0].buffer
-                      val pixelStride = planes[0].pixelStride
-                      val rowStride = planes[0].rowStride
-                      val rowPadding = rowStride - pixelStride * screenWidth
-
-                      val padded = Bitmap.createBitmap(
-                          screenWidth + rowPadding / pixelStride,
-                          screenHeight,
-                          Bitmap.Config.ARGB_8888
+              private fun recreateVirtualDisplay() {
+                  synchronized(captureLock) {
+                      virtualDisplay?.release()
+                      imageReader?.close()
+                      imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
+                      virtualDisplay = mediaProjection?.createVirtualDisplay(
+                          "NotesScreen",
+                          screenWidth, screenHeight, screenDensity,
+                          DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                          imageReader?.surface, null, null
                       )
-                      padded.copyPixelsFromBuffer(buffer)
-                      if (rowPadding == 0) {
-                          padded
-                      } else {
-                          val cropped = Bitmap.createBitmap(padded, 0, 0, screenWidth, screenHeight)
-                          padded.recycle()
-                          cropped
-                      }
-                  } catch (e: Exception) {
-                      null
-                  } finally {
-                      image.close()
                   }
               }
 
-              private fun setupFloatingViews() {
-                  exclamationBoxView = View(this).apply {
+              private fun captureLatestFrame(): Bitmap? {
+                  synchronized(captureLock) {
+                      val image = imageReader?.acquireLatestImage() ?: return null
+                      return try {
+                          val planes = image.planes
+                          val buffer = planes[0].buffer
+                          val pixelStride = planes[0].pixelStride
+                          val rowStride = planes[0].rowStride
+                          val w = image.width
+                          val h = image.height
+                          val rowPadding = rowStride - pixelStride * w
+
+                          val padded = Bitmap.createBitmap(
+                              w + rowPadding / pixelStride,
+                              h,
+                              Bitmap.Config.ARGB_8888
+                          )
+                          padded.copyPixelsFromBuffer(buffer)
+                          if (rowPadding == 0) {
+                              padded
+                          } else {
+                              val cropped = Bitmap.createBitmap(padded, 0, 0, w, h)
+                              padded.recycle()
+                              cropped
+                          }
+                      } catch (_: Exception) {
+                          null
+                      } finally {
+                          image.close()
+                      }
+                  }
+              }
+
+              private fun saveCoordsFromViews() {
+                  topBoxView?.let { savedTopRect = getRectOfView(it) }
+                  bottomBoxView?.let { savedBottomRect = getRectOfView(it) }
+                  primaryTargetView?.let { savedPrimaryPos = getCenterOfView(it) }
+                  secondaryTargetView?.let { savedSecondaryPos = getCenterOfView(it) }
+
+                  getSharedPreferences("notes_prefs", Context.MODE_PRIVATE).edit()
+                      .putInt("tl", savedTopRect.left).putInt("tt", savedTopRect.top)
+                      .putInt("bl", savedBottomRect.left).putInt("bt", savedBottomRect.top)
+                      .putFloat("px", savedPrimaryPos.first).putFloat("py", savedPrimaryPos.second)
+                      .putFloat("sx", savedSecondaryPos.first).putFloat("sy", savedSecondaryPos.second)
+                      .putInt("lvl", currentFilterLevel)
+                      .apply()
+              }
+
+              private fun loadSavedCoords() {
+                  val sp = getSharedPreferences("notes_prefs", Context.MODE_PRIVATE)
+                  val tl = sp.getInt("tl", screenWidth / 2 - 65)
+                  val tt = sp.getInt("tt", (screenHeight * 0.25).toInt())
+                  savedTopRect = Rect(tl, tt, tl + 130, tt + 130)
+
+                  val bl = sp.getInt("bl", screenWidth / 2 - 100)
+                  val bt = sp.getInt("bt", (screenHeight * 0.45).toInt())
+                  savedBottomRect = Rect(bl, bt, bl + 200, bt + 200)
+
+                  savedPrimaryPos = Pair(
+                      sp.getFloat("px", screenWidth * 0.82f),
+                      sp.getFloat("py", screenHeight * 0.68f)
+                  )
+                  savedSecondaryPos = Pair(
+                      sp.getFloat("sx", screenWidth * 0.65f),
+                      sp.getFloat("sy", screenHeight * 0.80f)
+                  )
+                  currentFilterLevel = sp.getInt("lvl", 0)
+              }
+
+              private fun removeAllOverlays() {
+                  listOfNotNull(controlPanel, topBoxView, bottomBoxView, primaryTargetView, secondaryTargetView).forEach {
+                      if (it.isAttachedToWindow) {
+                          try { windowManager.removeView(it) } catch (_: Exception) {}
+                      }
+                  }
+                  viewParamsMap.clear()
+                  controlPanel = null
+                  topBoxView = null
+                  bottomBoxView = null
+                  primaryTargetView = null
+                  secondaryTargetView = null
+              }
+
+              private fun showCalibrationOverlays() {
+                  removeAllOverlays()
+
+                  topBoxView = View(this).apply {
                       background = GradientDrawable().apply {
                           setColor(Color.TRANSPARENT)
                           setStroke(5, Color.RED)
                       }
                   }
-                  addDraggableView(exclamationBoxView!!, 130, 130, screenWidth / 2 - 65, (screenHeight * 0.25).toInt())
+                  addDraggableView(topBoxView!!, 130, 130, savedTopRect.left, savedTopRect.top)
 
-                  shadowBoxView = View(this).apply {
+                  bottomBoxView = View(this).apply {
                       background = GradientDrawable().apply {
                           setColor(Color.TRANSPARENT)
                           setStroke(5, Color.CYAN)
                       }
                   }
-                  addDraggableView(shadowBoxView!!, 220, 220, screenWidth / 2 - 110, (screenHeight * 0.48).toInt())
+                  addDraggableView(bottomBoxView!!, 200, 200, savedBottomRect.left, savedBottomRect.top)
 
-                  castTargetView = createTargetBadge("CÂU", Color.parseColor("#CC007AFF"))
-                  addDraggableView(castTargetView!!, 110, 110, (screenWidth * 0.82).toInt(), (screenHeight * 0.68).toInt())
+                  primaryTargetView = createTargetBadge("CÂU", Color.parseColor("#CC007AFF"))
+                  addDraggableView(primaryTargetView!!, 110, 110, (savedPrimaryPos.first - 55).toInt(), (savedPrimaryPos.second - 55).toInt())
 
-                  storeTargetView = createTargetBadge("CẤT", Color.parseColor("#CC34C759"))
-                  addDraggableView(storeTargetView!!, 110, 110, (screenWidth * 0.65).toInt(), (screenHeight * 0.80).toInt())
+                  secondaryTargetView = createTargetBadge("CẤT", Color.parseColor("#CC34C759"))
+                  addDraggableView(secondaryTargetView!!, 110, 110, (savedSecondaryPos.first - 55).toInt(), (savedSecondaryPos.second - 55).toInt())
 
                   setupControlPanel()
+                  clampOverlayPositions()
               }
 
               private fun setupControlPanel() {
                   val panel = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(16, 12, 16, 12)
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(16, 10, 16, 10)
                       background = GradientDrawable().apply {
                           setColor(Color.parseColor("#EEFFFFFF"))
-                          cornerRadius = 24f
+                          cornerRadius = 22f
                           setStroke(3, Color.parseColor("#CCCCCC"))
                       }
                   }
                   controlPanel = panel
 
-                  val topRow = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_VERTICAL
-                  }
-
                   val dragHandle = TextView(this).apply {
                       text = " ☰ "
                       textSize = 18f
                       setTextColor(Color.DKGRAY)
-                      setPadding(4, 0, 8, 0)
                   }
 
-                  startStopBtn = Button(this).apply {
-                      text = "▶ CHẠY"
+                  val runBtn = Button(this).apply {
+                      text = "▶ CHẠY (ẨN KHUNG)"
                       textSize = 11f
                       setTextColor(Color.WHITE)
                       setBackgroundColor(Color.parseColor("#1A73E8"))
@@ -586,38 +713,34 @@ jobs:
                       minHeight = 0
                       minimumHeight = 0
                       setOnClickListener {
-                          isAutoRunning = !isAutoRunning
-                          if (isAutoRunning) {
-                              text = "⏹ DỪNG"
-                              setBackgroundColor(Color.parseColor("#D93025"))
-                              fishDetector?.minShadowLevel = currentFilterLevel
-                              fishDetector?.start()
-                          } else {
-                              text = "▶ CHẠY"
-                              setBackgroundColor(Color.parseColor("#1A73E8"))
-                              fishDetector?.stop()
-                          }
+                          saveCoordsFromViews()
+                          removeAllOverlays()
+                          isRunning = true
+                          engine?.minLevel = currentFilterLevel
+                          updateNotification("Đang chạy (Zero-Overlay)", force = true)
+                          engine?.start()
                       }
                   }
 
                   val minusBtn = createSmallBtn(" - ") {
                       if (currentFilterLevel > 0) {
                           currentFilterLevel--
-                          updateFilterUI()
+                          filterLabel?.text = if (currentFilterLevel == 0) " Bắt hết " else " Bóng >= $currentFilterLevel "
                       }
                   }
 
-                  filterLabel = TextView(this).apply {
-                      text = " Bóng >= 4 "
+                  val fLabel = TextView(this).apply {
+                      text = if (currentFilterLevel == 0) " Bắt hết " else " Bóng >= $currentFilterLevel "
                       textSize = 12f
                       setTypeface(null, Typeface.BOLD)
                       setTextColor(Color.BLACK)
                   }
+                  filterLabel = fLabel
 
                   val plusBtn = createSmallBtn(" + ") {
                       if (currentFilterLevel < 6) {
                           currentFilterLevel++
-                          updateFilterUI()
+                          filterLabel?.text = " Bóng >= $currentFilterLevel "
                       }
                   }
 
@@ -627,36 +750,31 @@ jobs:
                       setTextColor(Color.parseColor("#D93025"))
                   }
 
-                  topRow.addView(dragHandle)
-                  topRow.addView(startStopBtn)
-                  topRow.addView(minusBtn)
-                  topRow.addView(filterLabel)
-                  topRow.addView(plusBtn)
-                  topRow.addView(closeBtn)
-
-                  statusText = TextView(this).apply {
-                      text = "Đỏ: Dấu ! | Xanh: Phao cá"
-                      textSize = 11f
-                      setTextColor(Color.parseColor("#444444"))
-                      setPadding(8, 6, 8, 2)
-                  }
-
-                  panel.addView(topRow)
-                  panel.addView(statusText)
+                  panel.addView(dragHandle)
+                  panel.addView(runBtn)
+                  panel.addView(minusBtn)
+                  panel.addView(fLabel)
+                  panel.addView(plusBtn)
+                  panel.addView(closeBtn)
 
                   val params = createOverlayParams(
                       WindowManager.LayoutParams.WRAP_CONTENT,
                       WindowManager.LayoutParams.WRAP_CONTENT,
-                      40, 100
+                      40, 80
                   )
+                  viewParamsMap[panel] = params
                   attachDragListener(dragHandle, panel, params)
-                  attachDragListener(statusText, panel, params)
                   windowManager.addView(panel, params)
               }
 
-              private fun updateFilterUI() {
-                  filterLabel.text = if (currentFilterLevel == 0) " Bắt hết " else " Bóng >= $currentFilterLevel "
-                  fishDetector?.minShadowLevel = currentFilterLevel
+              private fun clampOverlayPositions() {
+                  viewParamsMap.forEach { (view, params) ->
+                      if (view.isAttachedToWindow) {
+                          params.x = params.x.coerceIn(10, (screenWidth - 140).coerceAtLeast(10))
+                          params.y = params.y.coerceIn(10, (screenHeight - 140).coerceAtLeast(10))
+                          try { windowManager.updateViewLayout(view, params) } catch (_: Exception) {}
+                      }
+                  }
               }
 
               private fun createSmallBtn(label: String, onClick: () -> Unit): TextView {
@@ -665,7 +783,7 @@ jobs:
                       textSize = 14f
                       setTypeface(null, Typeface.BOLD)
                       setTextColor(Color.BLACK)
-                      setPadding(16, 8, 16, 8)
+                      setPadding(14, 8, 14, 8)
                       setOnClickListener { onClick() }
                   }
               }
@@ -705,6 +823,7 @@ jobs:
 
               private fun addDraggableView(view: View, w: Int, h: Int, initX: Int, initY: Int) {
                   val params = createOverlayParams(w, h, initX, initY)
+                  viewParamsMap[view] = params
                   attachDragListener(view, view, params)
                   windowManager.addView(view, params)
               }
@@ -758,48 +877,47 @@ jobs:
                   return Rect(loc[0], loc[1], loc[0] + view.width, loc[1] + view.height)
               }
 
-              private fun setupDetector() {
-                  fishDetector = FishDetector(
+              private fun setupEngine() {
+                  engine = NoteEngine(
                       getScreenshot = { captureLatestFrame() },
-                      fishBtnPos = { getCenterOfView(castTargetView!!) },
-                      storeBtnPos = { getCenterOfView(storeTargetView!!) },
-                      exclamationBox = { getRectOfView(exclamationBoxView!!) },
-                      shadowBox = { getRectOfView(shadowBoxView!!) },
+                      primaryPos = { savedPrimaryPos },
+                      secondaryPos = { savedSecondaryPos },
+                      topBox = { savedTopRect },
+                      bottomBox = { savedBottomRect },
                       onStatusUpdate = { msg ->
-                          mainHandler.post { statusText.text = msg }
+                          mainHandler.post { updateNotification(msg) }
                       }
                   )
-                  fishDetector?.minShadowLevel = currentFilterLevel
+                  engine?.minLevel = currentFilterLevel
               }
 
               private fun createNotificationChannel() {
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                       val channel = NotificationChannel(
-                          "autofish_channel",
-                          "AutoFish Service",
+                          "notes_sync_channel",
+                          "Daily Notes Sync",
                           NotificationManager.IMPORTANCE_LOW
                       )
-                      getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+                      notificationManager.createNotificationChannel(channel)
                   }
               }
 
               override fun onDestroy() {
                   super.onDestroy()
-                  fishDetector?.stop()
-                  virtualDisplay?.release()
+                  engine?.stop()
+                  synchronized(captureLock) {
+                      virtualDisplay?.release()
+                      imageReader?.close()
+                  }
                   mediaProjection?.unregisterCallback(projectionCallback)
                   mediaProjection?.stop()
-                  listOfNotNull(controlPanel, exclamationBoxView, shadowBoxView, castTargetView, storeTargetView).forEach {
-                      if (it.isAttachedToWindow) {
-                          try { windowManager.removeView(it) } catch (_: Exception) {}
-                      }
-                  }
+                  removeAllOverlays()
               }
           }
           EOF
 
-          cat << 'EOF' > app/src/main/java/com/example/autofish/MainActivity.kt
-          package com.example.autofish
+          cat << 'EOF' > app/src/main/java/com/vn/daily/notes/MainActivity.kt
+          package com.vn.daily.notes
 
           import android.Manifest
           import android.app.Activity
@@ -820,23 +938,38 @@ jobs:
           import androidx.activity.result.contract.ActivityResultContracts
           import androidx.appcompat.app.AppCompatActivity
           import androidx.core.content.ContextCompat
+          import rikka.shizuku.Shizuku
 
           class MainActivity : AppCompatActivity() {
 
               private lateinit var projectionManager: MediaProjectionManager
+              private lateinit var statusView: TextView
+
+              private val shizukuPermListener = Shizuku.OnRequestPermissionResultListener { _, grantResult ->
+                  val ok = grantResult == PackageManager.PERMISSION_GRANTED
+                  updateStatus()
+                  Toast.makeText(
+                      this,
+                      if (ok) "Đã ủy quyền Shizuku thành công!" else "Chưa cấp quyền Shizuku",
+                      Toast.LENGTH_SHORT
+                  ).show()
+              }
 
               private val notificationPermissionLauncher = registerForActivityResult(
                   ActivityResultContracts.RequestPermission()
               ) { granted ->
-                  val msg = if (granted) "Đã cấp quyền thông báo" else "Cần quyền thông báo để giữ app chạy nền"
-                  Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                  Toast.makeText(
+                      this,
+                      if (granted) "Đã cấp quyền thông báo" else "Cần quyền thông báo để điều khiển khi ẩn khung",
+                      Toast.LENGTH_SHORT
+                  ).show()
               }
 
               private val screenCaptureLauncher = registerForActivityResult(
                   ActivityResultContracts.StartActivityForResult()
               ) { result ->
                   if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-                      val serviceIntent = Intent(this, ScreenMonitorService::class.java).apply {
+                      val serviceIntent = Intent(this, NoteSyncService::class.java).apply {
                           putExtra("RESULT_CODE", result.resultCode)
                           putExtra("DATA", result.data)
                       }
@@ -847,13 +980,14 @@ jobs:
                       }
                       moveTaskToBack(true)
                   } else {
-                      Toast.makeText(this, "Cần cấp quyền ghi màn hình để nhận diện bóng cá", Toast.LENGTH_SHORT).show()
+                      Toast.makeText(this, "Cần cấp quyền ghi màn hình", Toast.LENGTH_SHORT).show()
                   }
               }
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                  Shizuku.addRequestPermissionResultListener(shizukuPermListener)
 
                   val layout = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
@@ -862,37 +996,43 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "AutoFish & Filter v2"
+                      text = "Daily Notes v4"
                       textSize = 24f
                       setTypeface(null, Typeface.BOLD)
                       setTextColor(Color.parseColor("#1A1A1A"))
-                      setPadding(0, 0, 0, 12)
+                      setPadding(0, 0, 0, 10)
                   }
 
-                  val subtitle = TextView(this).apply {
-                      text = "Tự động câu cá & lọc bóng cá theo kích thước.\nThực hiện lần lượt 3 bước bên dưới:"
+                  statusView = TextView(this).apply {
                       textSize = 14f
-                      setTextColor(Color.parseColor("#555555"))
-                      setPadding(0, 0, 0, 48)
+                      setTextColor(Color.parseColor("#444444"))
+                      setPadding(0, 0, 0, 44)
                   }
 
                   val btnOverlay = createStepButton("1. Cấp quyền hiển thị trên ứng dụng khác") {
                       if (!Settings.canDrawOverlays(this)) {
-                          val intent = Intent(
-                              Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                              Uri.parse("package:$packageName")
+                          startActivity(
+                              Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
                           )
-                          startActivity(intent)
                       } else {
-                          Toast.makeText(this, "Đã có quyền Overlay", Toast.LENGTH_SHORT).show()
+                          Toast.makeText(this, "Đã có quyền hiển thị nổi", Toast.LENGTH_SHORT).show()
                       }
                   }
 
-                  val btnAccessibility = createStepButton("2. Bật Dịch vụ Trợ năng (AutoClick)") {
-                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                  val btnShizuku = createStepButton("2. Ủy quyền Shizuku (Thay Trợ năng)") {
+                      if (!Shizuku.pingBinder()) {
+                          Toast.makeText(this, "Hãy mở app Shizuku và bấm Bắt đầu trước!", Toast.LENGTH_LONG).show()
+                          return@createStepButton
+                      }
+                      if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                          Shizuku.requestPermission(1001)
+                      } else {
+                          Toast.makeText(this, "Đã ủy quyền Shizuku sẵn sàng!", Toast.LENGTH_SHORT).show()
+                          updateStatus()
+                      }
                   }
 
-                  val btnStart = createStepButton("3. Khởi chạy Bảng điều khiển nổi", "#1A73E8") {
+                  val btnStart = createStepButton("3. Mở khung căn chỉnh & Chạy", "#1A73E8") {
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                           ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                           != PackageManager.PERMISSION_GRANTED
@@ -904,19 +1044,39 @@ jobs:
                           Toast.makeText(this, "Vui lòng bật Bước 1 trước", Toast.LENGTH_SHORT).show()
                           return@createStepButton
                       }
-                      if (AutoClickService.instance == null) {
-                          Toast.makeText(this, "Vui lòng bật Trợ năng ở Bước 2", Toast.LENGTH_SHORT).show()
+                      if (!ShizukuHelper.isReady()) {
+                          Toast.makeText(this, "Vui lòng ủy quyền Shizuku ở Bước 2", Toast.LENGTH_SHORT).show()
                           return@createStepButton
                       }
                       screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent())
                   }
 
                   layout.addView(title)
-                  layout.addView(subtitle)
+                  layout.addView(statusView)
                   layout.addView(btnOverlay)
-                  layout.addView(btnAccessibility)
+                  layout.addView(btnShizuku)
                   layout.addView(btnStart)
                   setContentView(layout)
+                  updateStatus()
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  updateStatus()
+              }
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  Shizuku.removeRequestPermissionResultListener(shizukuPermListener)
+              }
+
+              private fun updateStatus() {
+                  val shizukuText = when {
+                      !Shizuku.pingBinder() -> "Chưa chạy"
+                      Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> "Sẵn sàng"
+                      else -> "Chờ ủy quyền"
+                  }
+                  statusView.text = "Trạng thái Shizuku: $shizukuText\nChế độ: Tắt sạch Overlay khi chạy, điều khiển qua Thanh thông báo."
               }
 
               private fun createStepButton(label: String, bgHex: String = "#F1F3F4", onClick: () -> Unit): Button {
@@ -957,5 +1117,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: AutoFish-v2-APK
+          name: DailyNotes-v4-APK
           path: app/build/outputs/apk/debug/app-debug.apk
