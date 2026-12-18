@@ -13,10 +13,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify fish_ai.onnx exists
+      - name: Copy best.onnx to assets as fish_ai.onnx
         run: |
-          if [ ! -f "app/src/main/assets/fish_ai.onnx" ]; then
-            echo "ERROR: Không tìm thấy file app/src/main/assets/fish_ai.onnx!"
+          if [ -f "best.onnx" ]; then
+            mkdir -p app/src/main/assets
+            cp best.onnx app/src/main/assets/fish_ai.onnx
+          elif [ -f "fish_ai.onnx" ]; then
+            mkdir -p app/src/main/assets
+            cp fish_ai.onnx app/src/main/assets/fish_ai.onnx
+          elif [ ! -f "app/src/main/assets/fish_ai.onnx" ]; then
+            echo "ERROR: Không tìm thấy file best.onnx hoặc fish_ai.onnx!"
             exit 1
           fi
           ls -lh app/src/main/assets/fish_ai.onnx
@@ -494,7 +500,6 @@ jobs:
 
                                   if (bite != null) {
                                       updateStatus("PHÁT HIỆN DẤU ! (${(bite.confidence * 100).toInt()}%) -> GIẬT!")
-                                      // Nhấn nút giật ở góc dưới phải màn hình
                                       AutoTapService.instance?.tap(screenW * 0.85f, screenH * 0.78f)
                                       Thread.sleep(1500)
                                   } else if (fish != null) {
