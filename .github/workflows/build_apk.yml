@@ -1,4 +1,4 @@
-name: Build DailyNotes v8 APK
+name: Build DailyNotes v8.1 APK
 
 on:
   push:
@@ -58,8 +58,8 @@ jobs:
                   applicationId "com.vn.daily.notes"
                   minSdk 26
                   targetSdk 34
-                  versionCode 10
-                  versionName "8.0"
+                  versionCode 11
+                  versionName "8.1"
               }
 
               buildTypes {
@@ -195,9 +195,6 @@ jobs:
                       .trim()
               }
 
-              /**
-               * Tìm tọa độ tâm của từ khóa bất kỳ trên ảnh chụp màn hình (không phân biệt dấu tiếng Việt)
-               */
               fun findKeywordCenter(bitmap: Bitmap, keywords: List<String>): Pair<Float, Float>? {
                   return try {
                       val image = InputImage.fromBitmap(bitmap, 0)
@@ -379,8 +376,8 @@ jobs:
               private val getScreenshot: () -> Bitmap?,
               private val consumeVibration: () -> Float,
               private val collector: DatasetCollector,
-              private val primaryPos: () -> Pair<Float, Float>,
-              private val bagPos: () -> Pair<Float, Float>,
+              private val castPos: () -> Pair<Float, Float>,
+              private val pullPos: () -> Pair<Float, Float>,
               private val onStatusUpdate: (String) -> Unit
           ) {
               private var job: Job? = null
@@ -392,46 +389,53 @@ jobs:
                   isRunning = true
                   job = CoroutineScope(Dispatchers.Default).launch {
                       while (isActive && isRunning) {
-                          // 1. Quăng cần
+                          // 1. Bấm nút QUĂNG (hình phao)
                           onStatusUpdate("Quăng cần...")
-                          val (cx, cy) = primaryPos()
+                          val (cx, cy) = castPos()
                           val err = ShizukuHelper.humanTap(cx, cy)
                           if (err != null) {
                               onStatusUpdate("Lỗi bấm: $err")
                               delay(1500L)
                               continue
                           }
-                          delay(Random.nextLong(1150L, 1400L))
+                          delay(Random.nextLong(1000L, 1250L))
 
-                          // 2. Kiểm tra nhanh bằng OCR xem có bảng báo hỏng cần không
+                          // 2. Kiểm tra OCR xem bảng "Thông tin sửa chữa" có hiện lên không
                           val checkFrame = getScreenshot()
                           if (checkFrame != null) {
+                              var repaired = false
                               try {
-                                  val brokenPos = OcrHelper.findKeywordCenter(
+                                  val popupPos = OcrHelper.findKeywordCenter(
                                       checkFrame,
-                                      listOf("sua", "hong", "do ben", "repair")
+                                      listOf("thong tin sua chua", "sua vat pham", "sua tu dong")
                                   )
-                                  if (brokenPos != null) {
-                                      runAutoRepairFlow()
-                                      continue
+                                  if (popupPos != null) {
+                                      onStatusUpdate("Thấy bảng Sửa chữa -> Tự bấm sửa!")
+                                      // Bấm nút xanh giá tiền nằm chính giữa bảng (50% W, 72% H)
+                                      ShizukuHelper.humanTap(checkFrame.width * 0.50f, checkFrame.height * 0.72f)
+                                      repaired = true
                                   }
                               } finally {
                                   checkFrame.recycle()
                               }
+                              if (repaired) {
+                                  delay(1100L)
+                                  continue
+                              }
                           }
 
-                          // 3. Tự đo độ rung nền (700ms)
+                          // 3. Tự đo độ rung nền (650ms)
                           consumeVibration()
                           var maxIdleVib = 0f
                           repeat(6) {
                               if (!isActive || !isRunning) return@repeat
-                              delay(110L)
+                              delay(105L)
                               val v = consumeVibration()
                               if (v > maxIdleVib) maxIdleVib = v
                           }
                           val autoVibThresh = (maxIdleVib * 2.5f + 0.55f).coerceIn(0.65f, 5.0f)
 
-                          // 4. Chờ cá cắn bằng cảm biến rung + Tự thu mẫu ảnh (nếu bật)
+                          // 4. Chờ cá cắn bằng cảm biến rung
                           val startTime = System.currentTimeMillis()
                           var lastSampleTime = 0L
                           var triggered = false
@@ -440,7 +444,6 @@ jobs:
                           while (isActive && isRunning && (System.currentTimeMillis() - startTime < 22_000L)) {
                               val vib = consumeVibration()
 
-                              // Nếu đang bật Thu mẫu AI: chụp bóng cá mỗi 2.5 giây
                               val now = System.currentTimeMillis()
                               if (isCollecting && now - lastSampleTime >= 2500L) {
                                   lastSampleTime = now
@@ -472,23 +475,24 @@ jobs:
                           if (!isRunning) break
 
                           if (triggered) {
-                              onStatusUpdate("CẮN CÂU! Đang giật...")
+                              // 5. Bấm đúng nút GIẬT (hình con cá ở vị trí nút Nhảy)
+                              onStatusUpdate("CẮN CÂU! Bấm nút GIẬT...")
                               delay(Random.nextLong(50L, 110L))
-                              val (px, py) = primaryPos()
+                              val (px, py) = pullPos()
                               ShizukuHelper.humanTap(px, py)
 
-                              // 5. Chờ bảng kết quả cá và dùng OCR tự tìm chữ "Bảo quản"
+                              // 6. Chờ bảng cá hiện lên và bấm "Bảo quản" bằng OCR
                               onStatusUpdate("Đợi cất cá (OCR)...")
-                              delay(2400L)
+                              delay(2300L)
                               var stored = false
-                              repeat(6) {
+                              repeat(7) {
                                   if (!isActive || !isRunning || stored) return@repeat
                                   val f = getScreenshot()
                                   if (f != null) {
                                       try {
                                           val keepPos = OcrHelper.findKeywordCenter(
                                               f,
-                                              listOf("bao quan", "cat", "store", "keep")
+                                              listOf("bao quan", "store", "keep")
                                           )
                                           if (keepPos != null) {
                                               onStatusUpdate("OCR thấy 'Bảo quản' -> Bấm!")
@@ -499,55 +503,15 @@ jobs:
                                           f.recycle()
                                       }
                                   }
-                                  if (!stored) delay(450L)
+                                  if (!stored) delay(420L)
                               }
                               delay(Random.nextLong(700L, 950L))
                           } else {
-                              onStatusUpdate("Quá 22s, kiểm tra cần...")
+                              onStatusUpdate("Quá 22s, quăng lại...")
                               delay(400L)
                           }
                       }
                       onStatusUpdate("Đã dừng")
-                  }
-              }
-
-              private suspend fun runAutoRepairFlow() {
-                  onStatusUpdate("Phát hiện hỏng cần! Đang mở Balo...")
-                  val (bx, by) = bagPos()
-                  ShizukuHelper.humanTap(bx, by)
-                  delay(1200L)
-
-                  // Tìm chữ "Sửa" trong Balo
-                  repeat(4) {
-                      val f = getScreenshot() ?: return@repeat
-                      try {
-                          val repairBtn = OcrHelper.findKeywordCenter(f, listOf("sua", "repair"))
-                          if (repairBtn != null) {
-                              onStatusUpdate("OCR thấy 'Sửa' -> Bấm!")
-                              ShizukuHelper.humanTap(repairBtn.first, repairBtn.second)
-                              delay(1000L)
-                              // Tìm chữ "Xác nhận" / "Đồng ý" / "OK"
-                              val f2 = getScreenshot()
-                              if (f2 != null) {
-                                  try {
-                                      val okBtn = OcrHelper.findKeywordCenter(
-                                          f2,
-                                          listOf("xac nhan", "dong y", "ok", "confirm")
-                                      )
-                                      if (okBtn != null) {
-                                          ShizukuHelper.humanTap(okBtn.first, okBtn.second)
-                                          delay(900L)
-                                      }
-                                  } finally {
-                                      f2.recycle()
-                                  }
-                              }
-                              return
-                          }
-                      } finally {
-                          f.recycle()
-                      }
-                      delay(500L)
                   }
               }
 
@@ -605,12 +569,12 @@ jobs:
               private var collectBtn: TextView? = null
               private var statusLine: TextView? = null
 
-              private var primaryTargetView: TextView? = null
-              private var bagTargetView: TextView? = null
+              private var castTargetView: TextView? = null
+              private var pullTargetView: TextView? = null
               private val viewParamsMap = mutableMapOf<View, WindowManager.LayoutParams>()
 
-              private var savedPrimaryPos = Pair(850f, 650f)
-              private var savedBagPos = Pair(920f, 220f)
+              private var savedCastPos = Pair(830f, 600f)
+              private var savedPullPos = Pair(900f, 790f)
 
               private var engine: NoteEngine? = null
               private var isRunning = false
@@ -650,8 +614,8 @@ jobs:
 
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
                   val notif = NotificationCompat.Builder(this, "notes_sync_channel")
-                      .setContentTitle("Daily Notes v8 OCR + Auto-Rung")
-                      .setContentText("Tự cất cá, tự sửa cần & thu mẫu AI")
+                      .setContentTitle("Daily Notes v8.1 (Quăng + Giật + Tự sửa)")
+                      .setContentText("Đang hoạt động")
                       .setSmallIcon(android.R.drawable.ic_menu_edit)
                       .setOngoing(true)
                       .build()
@@ -741,44 +705,44 @@ jobs:
               }
 
               private fun saveCoordsFromViews() {
-                  primaryTargetView?.let { savedPrimaryPos = getCenterOfView(it) }
-                  bagTargetView?.let { savedBagPos = getCenterOfView(it) }
-                  getSharedPreferences("notes_prefs", Context.MODE_PRIVATE).edit()
-                      .putFloat("px", savedPrimaryPos.first).putFloat("py", savedPrimaryPos.second)
-                      .putFloat("bx", savedBagPos.first).putFloat("by", savedBagPos.second)
+                  castTargetView?.let { savedCastPos = getCenterOfView(it) }
+                  pullTargetView?.let { savedPullPos = getCenterOfView(it) }
+                  getSharedPreferences("notes_prefs_v81", Context.MODE_PRIVATE).edit()
+                      .putFloat("cx", savedCastPos.first).putFloat("cy", savedCastPos.second)
+                      .putFloat("px", savedPullPos.first).putFloat("py", savedPullPos.second)
                       .apply()
               }
 
               private fun loadSavedCoords() {
-                  val sp = getSharedPreferences("notes_prefs", Context.MODE_PRIVATE)
-                  savedPrimaryPos = Pair(
-                      sp.getFloat("px", screenWidth * 0.82f),
-                      sp.getFloat("py", screenHeight * 0.68f)
+                  val sp = getSharedPreferences("notes_prefs_v81", Context.MODE_PRIVATE)
+                  savedCastPos = Pair(
+                      sp.getFloat("cx", screenWidth * 0.83f),
+                      sp.getFloat("cy", screenHeight * 0.60f)
                   )
-                  savedBagPos = Pair(
-                      sp.getFloat("bx", screenWidth * 0.90f),
-                      sp.getFloat("by", screenHeight * 0.25f)
+                  savedPullPos = Pair(
+                      sp.getFloat("px", screenWidth * 0.90f),
+                      sp.getFloat("py", screenHeight * 0.79f)
                   )
               }
 
               private fun removeTargetBadges() {
-                  listOfNotNull(primaryTargetView, bagTargetView).forEach {
+                  listOfNotNull(castTargetView, pullTargetView).forEach {
                       if (it.isAttachedToWindow) {
                           try { windowManager.removeView(it) } catch (_: Exception) {}
                       }
                       viewParamsMap.remove(it)
                   }
-                  primaryTargetView = null
-                  bagTargetView = null
+                  castTargetView = null
+                  pullTargetView = null
               }
 
               private fun showTargetBadges() {
                   removeTargetBadges()
-                  primaryTargetView = createTargetBadge("CÂU", Color.parseColor("#CC007AFF"))
-                  addDraggableView(primaryTargetView!!, 110, 110, (savedPrimaryPos.first - 55).toInt(), (savedPrimaryPos.second - 55).toInt())
+                  castTargetView = createTargetBadge("QUĂNG", Color.parseColor("#CC007AFF"))
+                  addDraggableView(castTargetView!!, 110, 110, (savedCastPos.first - 55).toInt(), (savedCastPos.second - 55).toInt())
 
-                  bagTargetView = createTargetBadge("BALO", Color.parseColor("#CCFF9500"))
-                  addDraggableView(bagTargetView!!, 100, 100, (savedBagPos.first - 50).toInt(), (savedBagPos.second - 50).toInt())
+                  pullTargetView = createTargetBadge("GIẬT", Color.parseColor("#CCD93025"))
+                  addDraggableView(pullTargetView!!, 115, 115, (savedPullPos.first - 57).toInt(), (savedPullPos.second - 57).toInt())
 
                   clampOverlayPositions()
               }
@@ -866,7 +830,7 @@ jobs:
                   row1.addView(closeBtn)
 
                   val stLine = TextView(this).apply {
-                      text = "Đặt CÂU & BALO -> Bấm CHẠY (OCR tự Cất & Sửa)"
+                      text = "QUĂNG = Phao | GIẬT = Nút Nhảy -> Bấm CHẠY"
                       textSize = 11f
                       setTextColor(Color.parseColor("#222222"))
                       setPadding(6, 4, 6, 2)
@@ -997,8 +961,8 @@ jobs:
                       getScreenshot = { captureLatestFrame() },
                       consumeVibration = { vibrationMonitor?.consumePeak() ?: 0f },
                       collector = collector,
-                      primaryPos = { savedPrimaryPos },
-                      bagPos = { savedBagPos },
+                      castPos = { savedCastPos },
+                      pullPos = { savedPullPos },
                       onStatusUpdate = { msg ->
                           mainHandler.post { statusLine?.text = msg }
                       }
@@ -1110,7 +1074,7 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "Daily Notes v8 OCR"
+                      text = "Daily Notes v8.1"
                       textSize = 24f
                       setTypeface(null, Typeface.BOLD)
                       setTextColor(Color.parseColor("#1A1A1A"))
@@ -1146,7 +1110,7 @@ jobs:
                       }
                   }
 
-                  val btnStart = createStepButton("3. Mở bảng điều khiển v8", "#1A73E8") {
+                  val btnStart = createStepButton("3. Mở bảng điều khiển v8.1", "#1A73E8") {
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                           ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                           != PackageManager.PERMISSION_GRANTED
@@ -1189,7 +1153,7 @@ jobs:
                       Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> "Sẵn sàng"
                       else -> "Chờ ủy quyền"
                   }
-                  statusView.text = "Trạng thái Shizuku: $shizukuText\nAuto-Rung + OCR tự bấm 'Bảo quản' & 'Sửa' + Xuất ZIP mẫu AI."
+                  statusView.text = "Trạng thái Shizuku: $shizukuText\nTách riêng nút QUĂNG (phao) + GIẬT (nút nhảy) + Tự bấm bảng sửa cần."
               }
 
               private fun createStepButton(label: String, bgHex: String = "#F1F3F4", onClick: () -> Unit): Button {
@@ -1230,5 +1194,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DailyNotes-v8-APK
+          name: DailyNotes-v8.1-APK
           path: app/build/outputs/apk/debug/app-debug.apk
