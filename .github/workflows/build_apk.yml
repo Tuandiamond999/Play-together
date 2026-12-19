@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v10.5 Pro (Hybrid Colorless ! + Low-RAM + BigFish)
+name: Build Play Together Fishing Bot v10.5.2 Pro (Battery Saver + FishCount + No RepairDot)
 
 on:
   push:
@@ -24,7 +24,7 @@ jobs:
           elif [ -f "app/src/main/assets/mark_ai.onnx" ]; then
             ls -lh app/src/main/assets/mark_ai.onnx
           else
-            echo "INFO: Không có mark_ai*.onnx -> Bot dùng bộ Trừ nền tách cụm không phụ thuộc màu."
+            echo "INFO: Không có mark_ai*.onnx -> Bot dùng bộ Trừ nền tách cụm."
           fi
 
           if [ -f "best.onnx" ]; then
@@ -50,7 +50,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v10.5 Pro
+      - name: Generate Android Project v10.5.2 Pro
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -71,7 +71,7 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = "PlayTogetherBotV105"
+          rootProject.name = "PlayTogetherBotV1052"
           include ':app'
           EOF
 
@@ -102,8 +102,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 105
-                  versionName "10.5-PRO"
+                  versionCode 107
+                  versionName "10.5.2-PRO"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -139,8 +139,8 @@ jobs:
 
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
-              <string name="app_name">FishBot v10.5</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v10.5 Hybrid AI</string>
+              <string name="app_name">FishBot v10.5.2</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v10.5.2 Eco</string>
           </resources>
           EOF
 
@@ -276,10 +276,6 @@ jobs:
           import android.graphics.Bitmap
           import kotlin.math.abs
 
-          /**
-           * Bộ phát hiện dấu ! KHÔNG PHỤ THUỘC MÀU (trừ nền động + tách từng cụm vật thể đứng).
-           * Bắt được mọi tone màu nhạt/pastel/trắng đục/nâu nhạt/trùng màu nước ngay ở khung hình đầu tiên.
-           */
           class DynamicMarkDetector {
               private val gSize = 64
               private val area = gSize * gSize
@@ -326,15 +322,13 @@ jobs:
                       val b = (p and 0xFF).toFloat()
 
                       val dC = abs(r - bgR[i]) + abs(g - bgG[i]) + abs(b - bgB[i])
-                      if (dC > 46f) {
+                      if (dC > 44f) {
                           mask[i] = 1
                           changedTotal++
-                          // Cập nhật chậm trên vật thể mới bật để giữ nét dấu !
                           bgR[i] = bgR[i] * 0.96f + r * 0.04f
                           bgG[i] = bgG[i] * 0.96f + g * 0.04f
                           bgB[i] = bgB[i] * 0.96f + b * 0.04f
                       } else {
-                          // Cập nhật nhanh trên nền nước/thời tiết để tự cân màu trong ~0.5s
                           bgR[i] = bgR[i] * 0.85f + r * 0.15f
                           bgG[i] = bgG[i] * 0.85f + g * 0.15f
                           bgB[i] = bgB[i] * 0.85f + b * 0.15f
@@ -342,9 +336,8 @@ jobs:
                   }
 
                   warmupFrames++
-                  if (warmupFrames < 6) return 0
+                  if (warmupFrames < 5) return 0
 
-                  // Nếu > 30% khung đổi màu cùng lúc (chớp thời tiết/xoay camera) -> bỏ qua & cân nền nhanh
                   if (changedTotal > (area * 30) / 100) {
                       for (i in 0 until area) {
                           val p = pixels[i]
@@ -354,11 +347,10 @@ jobs:
                       }
                       return 0
                   }
-                  if (changedTotal < 24) return 0
+                  if (changedTotal < 22) return 0
 
                   var bestScore = 0
 
-                  // Tách từng cụm vật thể (BFS 4 hướng) để sóng/tuyết ở mép không kéo rộng khung dấu !
                   for (idx in 0 until area) {
                       if (mask[idx].toInt() == 0 || visited[idx].toInt() != 0) continue
 
@@ -411,18 +403,15 @@ jobs:
                       val bw = maxX - minX + 1
                       val bh = maxY - minY + 1
 
-                      // Lọc đúng hình dáng thanh dọc của dấu ! (cao >= 1.45x rộng, rộng vừa phải, đặc ruột)
-                      if (count < 22 || count > 420) continue
+                      if (count < 20 || count > 420) continue
                       if (bw < 3 || bw > 18 || bh < 10 || bh > 48) continue
                       if (bh < bw * 1.45f) continue
                       val fillRatio = count.toFloat() / (bw * bh).toFloat()
                       if (fillRatio < 0.36f) continue
 
-                      // Loại bong bóng tròn trắng nhu cầu (thường bè ngang và quá lớn)
                       val whitePct = (whitePx * 100) / count
                       if (whitePct > 85 && bw > 12) continue
 
-                      // Kiểm tra xem ngay bên dưới thanh dọc có dấu chấm nhỏ (tăng điểm tin cậy)
                       var hasDotBelow = false
                       val dotStartY = (maxY + 1).coerceAtMost(gSize - 1)
                       val dotEndY = (maxY + (bh / 2).coerceAtLeast(5)).coerceAtMost(gSize - 1)
@@ -801,9 +790,9 @@ jobs:
               }
 
               fun tapHumanized(x: Float, y: Float, onResult: ((String) -> Unit)? = null) {
-                  val jitterX = Random.nextInt(-5, 6).toFloat()
-                  val jitterY = Random.nextInt(-5, 6).toFloat()
-                  val duration = Random.nextLong(45L, 85L)
+                  val jitterX = Random.nextInt(-4, 5).toFloat()
+                  val jitterY = Random.nextInt(-4, 5).toFloat()
+                  val duration = Random.nextLong(35L, 65L)
                   val tx = (x + jitterX).coerceAtLeast(5f)
                   val ty = (y + jitterY).coerceAtLeast(5f)
 
@@ -871,12 +860,13 @@ jobs:
           import kotlin.math.max
           import kotlin.random.Random
 
-          enum class BotState { IDLE, BAITING, CASTING, WAITING_BITE, REELING, COLLECTING, REPAIRING, VLM_RECOVERY }
+          enum class BotState { IDLE, BAITING, CASTING, WAITING_BITE, REELING, COLLECTING, VLM_RECOVERY }
 
           class FishingOverlayService : Service() {
 
               private lateinit var windowManager: WindowManager
               private lateinit var panelView: LinearLayout
+              private lateinit var panelParams: WindowManager.LayoutParams
               private lateinit var statusText: TextView
               private lateinit var diagText: TextView
               private lateinit var threshText: TextView
@@ -884,19 +874,17 @@ jobs:
               private lateinit var previewImg: ImageView
               private lateinit var toggleBtn: Button
               private lateinit var filterBtn: Button
-              private lateinit var repairBtn: Button
               private lateinit var baitBtn: Button
+              private lateinit var ecoBtn: Button
 
               private lateinit var roiBox: View
               private lateinit var castDot: TextView
               private lateinit var reelDot: TextView
-              private lateinit var repairDot: TextView
               private lateinit var baitDot: TextView
 
               private lateinit var roiParams: WindowManager.LayoutParams
               private lateinit var castParams: WindowManager.LayoutParams
               private lateinit var reelParams: WindowManager.LayoutParams
-              private lateinit var repairParams: WindowManager.LayoutParams
               private lateinit var baitParams: WindowManager.LayoutParams
 
               private var mediaProjection: MediaProjection? = null
@@ -923,19 +911,18 @@ jobs:
               @Volatile private var projectionAlive = false
 
               @Volatile private var isRunning = false
-              // 0: TẮT, 1: >=B2, 2: >=B3, 3: >=B4, 4: >=B5, 5: BÓNG 6
+              @Volatile private var isWaitingBite = false
               @Volatile private var filterLevel = 0
-              @Volatile private var autoRepair = true
               @Volatile private var autoBait = false
+              @Volatile private var ecoMode = false
               @Volatile private var aiThresholdPct = 35
               @Volatile private var lastPeakPct = 0
-              private var roiSizeDp = 92
+              private var roiSizeDp = 96
 
               @Volatile private var ocrMenuVisible = false
               @Volatile private var ocrEscaped = false
               @Volatile private var ocrLastTag = "-"
 
-              // Kết quả lọc bóng cá chạy luồng riêng để không làm khựng nhịp giật !
               @Volatile private var fishCheckBusy = false
               @Volatile private var lastFishGrade = 0
               @Volatile private var lastFishPx = 0
@@ -945,16 +932,16 @@ jobs:
               private var screenW = 1280
               private var screenH = 720
               private var densityDpi = 320
-              private var catchCount = 0
+              @Volatile private var catchCount = 0
               private var bitesSinceBait = 5
 
               private val fpsRunnable = object : Runnable {
                   override fun run() {
                       currentFps = frameCounter.getAndSet(0)
                       if (::diagText.isInitialized) {
-                          val aiMode = if (markDetector != null) "KÉP!" else "NỀN!"
+                          val ecoTag = if (ecoMode) "🔋" else "TURBO"
                           val accWarn = if (AutoTapService.instance == null) " | MẤT HT!" else ""
-                          val stateTag = if (!projectionAlive) "MẤT CHỤP!" else "FPS:$currentFps | $aiMode | M:$lastPeakPct% | $ocrLastTag$accWarn"
+                          val stateTag = if (!projectionAlive) "MẤT CHỤP!" else "Cá:$catchCount | FPS:$currentFps | $ecoTag | M:$lastPeakPct%$accWarn"
                           diagText.setTextColor(if (!projectionAlive || AutoTapService.instance == null) Color.RED else Color.parseColor("#1565C0"))
                           diagText.text = stateTag
                       }
@@ -964,15 +951,13 @@ jobs:
 
               private val previewRunnable = object : Runnable {
                   override fun run() {
-                      val bmp = getLatestFrameCopy()
-                      if (bmp != null) {
-                          val roi = cropRoi(bmp)
-                          bmp.recycle()
+                      if (!ecoMode) {
+                          val roi = getLatestRoiCopy()
                           if (roi != null) {
                               previewImg.setImageBitmap(roi)
                           }
                       }
-                      mainHandler.postDelayed(this, 260L)
+                      mainHandler.postDelayed(this, if (ecoMode) 1500L else 280L)
                   }
               }
 
@@ -1007,7 +992,6 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           try { markDetector = MarkYoloDetector(this) } catch (_: Exception) {}
-                          // KHÔNG nạp fishDetector lúc mở app để tiết kiệm RAM, chống Android tắt Hỗ trợ tiếp cận!
                           checkAccessStatus(apiKey.isNotEmpty())
                       }
                   }
@@ -1018,11 +1002,7 @@ jobs:
                   fishExecutor.execute {
                       if (enable) {
                           if (fishDetector == null) {
-                              try {
-                                  fishDetector = YoloDetector(this)
-                              } catch (_: Exception) {
-                                  fishDetector = null
-                              }
+                              try { fishDetector = YoloDetector(this) } catch (_: Exception) { fishDetector = null }
                           }
                       } else {
                           fishDetector?.close()
@@ -1031,13 +1011,27 @@ jobs:
                   }
               }
 
+              private fun applyEcoMode(enable: Boolean) {
+                  ecoMode = enable
+                  ecoBtn.text = if (ecoMode) "🔋 PIN: BẬT" else "🔋 PIN: TẮT"
+                  previewImg.visibility = if (ecoMode) View.GONE else View.VISIBLE
+                  // Giảm độ sáng màn hình xuống 1% khi bật tiết kiệm pin mà không che mắt MediaProjection
+                  panelParams.screenBrightness = if (ecoMode) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                  windowManager.updateViewLayout(panelView, panelParams)
+
+                  if (ecoMode && filterLevel > 0) {
+                      filterLevel = 0
+                      filterBtn.text = "LỌC: TẮT"
+                      ensureFishDetectorLoaded(false)
+                  }
+              }
+
               private fun checkAccessStatus(hasVlm: Boolean) {
                   if (AutoTapService.instance == null) {
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
-                      val markTag = if (markDetector != null) "KÉP!" else "NỀN!"
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v10.5 sẵn sàng | $markTag$vlmTag", Color.BLACK)
+                      updateStatus("v10.5.2 sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1060,13 +1054,18 @@ jobs:
                   screenH = h
                   densityDpi = dpi
 
-                  val newReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
+                  val newReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 3)
                   newReader.setOnImageAvailableListener({ reader ->
                       val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
                       try {
                           val nowMs = System.currentTimeMillis()
-                          // Giới hạn ~18 FPS (55ms) để giảm một nửa RAM & CPU, tránh bị Game Turbo đá app
-                          if (nowMs - lastCaptureMs < 55L) return@setOnImageAvailableListener
+                          // Hạ nhịp chụp khi bật tiết kiệm pin: ~15 FPS lúc rình !, ~8 FPS lúc chờ/thu hoạch
+                          val minInterval = when {
+                              !ecoMode -> 33L
+                              isWaitingBite -> 65L
+                              else -> 125L
+                          }
+                          if (nowMs - lastCaptureMs < minInterval) return@setOnImageAvailableListener
                           lastCaptureMs = nowMs
 
                           val plane = image.planes[0]
@@ -1103,7 +1102,7 @@ jobs:
 
                   if (virtualDisplay == null) {
                       virtualDisplay = mediaProjection?.createVirtualDisplay(
-                          "FishBotV105",
+                          "FishBotV1052",
                           screenW, screenH, densityDpi,
                           DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                           newReader.surface, null, captureHandler
@@ -1124,6 +1123,26 @@ jobs:
                   }
               }
 
+              private fun getLatestRoiCopy(): Bitmap? {
+                  if (!::roiBox.isInitialized) return null
+                  val loc = IntArray(2)
+                  roiBox.getLocationOnScreen(loc)
+                  val pad = dp(3)
+                  synchronized(frameLock) {
+                      val bmp = latestFrame ?: return null
+                      if (bmp.isRecycled) return null
+                      val sx = (loc[0] + pad).coerceIn(0, bmp.width - 2)
+                      val sy = (loc[1] + pad).coerceIn(0, bmp.height - 2)
+                      val w = (roiBox.width - pad * 2).coerceIn(1, bmp.width - sx)
+                      val h = (roiBox.height - pad * 2).coerceIn(1, bmp.height - sy)
+                      return try {
+                          Bitmap.createBitmap(bmp, sx, sy, w, h)
+                      } catch (_: Exception) {
+                          null
+                      }
+                  }
+              }
+
               private fun getPanelExcludeRect(): Rect {
                   val loc = IntArray(2)
                   panelView.getLocationOnScreen(loc)
@@ -1136,17 +1155,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v105"
+                  val channelId = "fish_bot_v1052"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v10.5 Pro", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v10.5.2 Pro", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v10.5 Pro")
-                      .setContentText("Bắt ! Kép không phụ thuộc màu + Tiết kiệm RAM")
+                      .setContentTitle("FishBot v10.5.2 Pro")
+                      .setContentText("Tiết kiệm pin riêng + Đếm cá cố định + Tự sửa cần OCR")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(105, notif)
+                  startForeground(107, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int): WindowManager.LayoutParams {
@@ -1214,7 +1233,7 @@ jobs:
                   }
 
                   diagText = TextView(this).apply {
-                      text = "FPS:0 | -"
+                      text = "Cá:0 | FPS:0"
                       setTextColor(Color.parseColor("#1565C0"))
                       textSize = 9.5f
                       maxLines = 2
@@ -1314,12 +1333,19 @@ jobs:
                           if (isRunning) {
                               initOrResizeDisplay()
                               startBotLoop()
+                          } else {
+                              isWaitingBite = false
                           }
                       }
                   }
 
+                  ecoBtn = compactBtn("🔋 PIN: TẮT").apply {
+                      setOnClickListener { applyEcoMode(!ecoMode) }
+                  }
+
                   filterBtn = compactBtn("LỌC: TẮT").apply {
                       setOnClickListener {
+                          if (ecoMode) applyEcoMode(false)
                           filterLevel = (filterLevel + 1) % 6
                           text = when (filterLevel) {
                               1 -> "LỌC: >=B2"
@@ -1330,14 +1356,6 @@ jobs:
                               else -> "LỌC: TẮT"
                           }
                           ensureFishDetectorLoaded(filterLevel > 0)
-                      }
-                  }
-
-                  repairBtn = compactBtn("🔧: BẬT").apply {
-                      setOnClickListener {
-                          autoRepair = !autoRepair
-                          text = if (autoRepair) "🔧: BẬT" else "🔧: TẮT"
-                          repairDot.visibility = if (autoRepair) View.VISIBLE else View.GONE
                       }
                   }
 
@@ -1359,12 +1377,12 @@ jobs:
                   panelView.addView(threshRow)
                   panelView.addView(roiRow)
                   panelView.addView(toggleBtn)
+                  panelView.addView(ecoBtn)
                   panelView.addView(filterBtn)
-                  panelView.addView(repairBtn)
                   panelView.addView(baitBtn)
                   panelView.addView(closeBtn)
 
-                  val panelParams = createOverlayParams(dp(162), WindowManager.LayoutParams.WRAP_CONTENT, dp(8), dp(8))
+                  panelParams = createOverlayParams(dp(162), WindowManager.LayoutParams.WRAP_CONTENT, dp(8), dp(8))
                   makeDraggable(panelView, panelParams)
                   windowManager.addView(panelView, panelParams)
 
@@ -1388,11 +1406,6 @@ jobs:
                   reelParams = createOverlayParams(dp(38), dp(38), (screenW * 0.88f).toInt(), (screenH * 0.74f).toInt())
                   makeDraggable(reelDot, reelParams)
                   windowManager.addView(reelDot, reelParams)
-
-                  repairDot = createDot("🔧", Color.parseColor("#CCFB8C00"))
-                  repairParams = createOverlayParams(dp(38), dp(38), (screenW * 0.65f).toInt(), (screenH * 0.45f).toInt())
-                  makeDraggable(repairDot, repairParams)
-                  windowManager.addView(repairDot, repairParams)
 
                   baitDot = createDot("+MỒI", Color.parseColor("#CC8E24AA")).apply {
                       visibility = View.GONE
@@ -1422,12 +1435,10 @@ jobs:
                   roiParams.flags = flags
                   castParams.flags = flags
                   reelParams.flags = flags
-                  repairParams.flags = flags
                   baitParams.flags = flags
                   windowManager.updateViewLayout(roiBox, roiParams)
                   windowManager.updateViewLayout(castDot, castParams)
                   windowManager.updateViewLayout(reelDot, reelParams)
-                  windowManager.updateViewLayout(repairDot, repairParams)
                   windowManager.updateViewLayout(baitDot, baitParams)
               }
 
@@ -1437,7 +1448,6 @@ jobs:
                       roiBox.visibility = vis
                       castDot.visibility = vis
                       reelDot.visibility = vis
-                      if (autoRepair) repairDot.visibility = vis
                       if (autoBait) baitDot.visibility = vis
                   }
               }
@@ -1464,21 +1474,6 @@ jobs:
                           }
                           else -> false
                       }
-                  }
-              }
-
-              private fun cropRoi(bmp: Bitmap): Bitmap? {
-                  val loc = IntArray(2)
-                  roiBox.getLocationOnScreen(loc)
-                  val pad = dp(3)
-                  val sx = (loc[0] + pad).coerceIn(0, bmp.width - 2)
-                  val sy = (loc[1] + pad).coerceIn(0, bmp.height - 2)
-                  val w = (roiBox.width - pad * 2).coerceIn(1, bmp.width - sx)
-                  val h = (roiBox.height - pad * 2).coerceIn(1, bmp.height - sy)
-                  return try {
-                      Bitmap.createBitmap(bmp, sx, sy, w, h)
-                  } catch (_: Exception) {
-                      null
                   }
               }
 
@@ -1548,14 +1543,14 @@ jobs:
                       var stateStartTime = System.currentTimeMillis()
                       var lastAiCheck = 0L
                       var lastOcrTrigger = 0L
-                      val hitWindow = BooleanArray(3)
-                      var hitIdx = 0
+                      var lastYoloRunMs = 0L
                       var failedCastCount = 0
                       var vlmAttempts = 0
 
                       while (isRunning) {
                           try {
                               val now = System.currentTimeMillis()
+                              isWaitingBite = (state == BotState.WAITING_BITE)
                               when (state) {
                                   BotState.BAITING -> {
                                       updateStatus("Tự gắn mồi câu...")
@@ -1566,7 +1561,6 @@ jobs:
                                       Thread.sleep(650)
 
                                       val bmp = getLatestFrameCopy()
-                                      var equipped = false
                                       if (bmp != null) {
                                           val items = ocrHelper?.scan(bmp, getPanelExcludeRect()) ?: emptyList()
                                           bmp.recycle()
@@ -1575,14 +1569,13 @@ jobs:
                                               ocrLastTag = baitAction.raw.take(8)
                                               updateStatus("OCR bấm '${baitAction.raw}'")
                                               tapPoint(baitAction.cx, baitAction.cy)
-                                              equipped = true
-                                              Thread.sleep(950)
+                                              Thread.sleep(750)
                                           }
                                       }
-                                      if (!equipped) {
-                                          tapPoint(screenW * 0.86f, screenH * 0.08f)
-                                          Thread.sleep(650)
-                                      }
+                                      updateStatus("Đóng bảng chọn mồi (X)...")
+                                      tapPoint(screenW * 0.86f, screenH * 0.08f)
+                                      Thread.sleep(650)
+
                                       bitesSinceBait = 0
                                       state = BotState.CASTING
                                   }
@@ -1593,7 +1586,7 @@ jobs:
                                           continue
                                       }
 
-                                      updateStatus("Quăng cần... (#$catchCount)")
+                                      updateStatus("Quăng cần... (Cá: $catchCount)")
                                       tapDotCenter(castDot)
                                       Thread.sleep(Random.nextLong(1250L, 1550L))
 
@@ -1614,7 +1607,7 @@ jobs:
                                           }
                                           if (repairItem != null) {
                                               ocrLastTag = repairItem.raw.take(8)
-                                              updateStatus("OCR sửa '${repairItem.raw}'")
+                                              updateStatus("OCR tự sửa '${repairItem.raw}'")
                                               tapPoint(repairItem.cx, repairItem.cy)
                                               Thread.sleep(1150)
                                               continue
@@ -1623,10 +1616,7 @@ jobs:
                                               ocrLastTag = "Menu"
                                               failedCastCount++
                                               updateStatus("Chưa thả được cần ($failedCastCount/3)")
-                                              if (failedCastCount == 1 && autoRepair) {
-                                                  state = BotState.REPAIRING
-                                                  continue
-                                              } else if (failedCastCount >= 3) {
+                                              if (failedCastCount >= 3) {
                                                   state = BotState.VLM_RECOVERY
                                                   continue
                                               }
@@ -1643,8 +1633,6 @@ jobs:
                                       }
 
                                       dynamicDetector.reset()
-                                      hitWindow.fill(false)
-                                      hitIdx = 0
                                       lastPeakPct = 0
                                       ocrMenuVisible = false
                                       ocrEscaped = false
@@ -1653,14 +1641,14 @@ jobs:
                                       requestAbortSmallFish = false
                                       lastAiCheck = System.currentTimeMillis()
                                       lastOcrTrigger = System.currentTimeMillis()
+                                      lastYoloRunMs = 0L
                                       stateStartTime = System.currentTimeMillis()
                                       state = BotState.WAITING_BITE
                                   }
 
                                   BotState.WAITING_BITE -> {
-                                      // Tăng lên 36 giây để chờ cá to rỉa mồi chậm
                                       if (now - stateStartTime > 36000L) {
-                                          state = if (autoRepair) BotState.REPAIRING else BotState.CASTING
+                                          state = BotState.CASTING
                                           continue
                                       }
 
@@ -1674,12 +1662,12 @@ jobs:
                                       }
 
                                       if (now - stateStartTime > 2600L && (ocrEscaped || ocrMenuVisible)) {
-                                          updateStatus("Cần đã thu lên (M:$lastPeakPct%) -> Quăng lại!")
+                                          updateStatus("Cần đã thu lên -> Quăng lại!")
                                           Thread.sleep(450)
                                           state = BotState.CASTING
                                           continue
                                       }
-                                      if (now - lastOcrTrigger > 1600L && now - stateStartTime > 2400L) {
+                                      if (now - lastOcrTrigger > (if (ecoMode) 2200L else 1600L) && now - stateStartTime > 2400L) {
                                           lastOcrTrigger = now
                                           triggerAsyncOcrCheck()
                                       }
@@ -1688,41 +1676,42 @@ jobs:
                                           triggerAsyncFishCheck()
                                       }
 
-                                      val bmp = getLatestFrameCopy()
-                                      if (bmp != null) {
-                                          val roi = cropRoi(bmp)
-                                          bmp.recycle()
-                                          if (roi != null) {
-                                              val yoloPct = markDetector?.detectMarkConfidencePct(roi) ?: 0
-                                              val diffPct = dynamicDetector.detectPct(roi)
+                                      val roi = getLatestRoiCopy()
+                                      if (roi != null) {
+                                          val diffPct = dynamicDetector.detectPct(roi)
+                                          var yoloPct = 0
+
+                                          if (diffPct >= aiThresholdPct) {
                                               roi.recycle()
-
-                                              val combinedPct = max(yoloPct, diffPct)
-                                              if (combinedPct > lastPeakPct) lastPeakPct = combinedPct
-
-                                              // Giật NGAY ở khung đầu tiên nếu YOLO đạt Ng HOẶC Trừ nền tách cụm vượt Ng+15
-                                              val instantYolo = yoloPct >= aiThresholdPct
-                                              val instantDiff = diffPct >= (aiThresholdPct + 15).coerceAtMost(85)
-                                              hitWindow[hitIdx] = combinedPct >= aiThresholdPct
-                                              hitIdx = (hitIdx + 1) % 3
-                                              val hitsIn3 = hitWindow.count { it }
-
-                                              if (instantYolo || instantDiff || hitsIn3 >= 2) {
-                                                  updateStatus("THẤY ! (Y:$yoloPct|N:$diffPct) -> GIẬT!")
-                                                  state = BotState.REELING
-                                                  continue
-                                              }
-
-                                              val fishTag = if (filterLevel > 0 && lastFishGrade > 0) "B$lastFishGrade | " else ""
-                                              updateStatus("${fishTag}Y:$yoloPct% N:$diffPct% (M:$lastPeakPct%)")
+                                              if (diffPct > lastPeakPct) lastPeakPct = diffPct
+                                              updateStatus("THẤY ! (N:$diffPct%) -> GIẬT NGAY!")
+                                              state = BotState.REELING
+                                              continue
                                           }
+
+                                          val yoloInterval = if (ecoMode) 400L else 250L
+                                          if (markDetector != null && (diffPct >= 15 || now - lastYoloRunMs >= yoloInterval)) {
+                                              lastYoloRunMs = now
+                                              yoloPct = markDetector!!.detectMarkConfidencePct(roi)
+                                          }
+                                          roi.recycle()
+
+                                          val combinedPct = max(yoloPct, diffPct)
+                                          if (combinedPct > lastPeakPct) lastPeakPct = combinedPct
+
+                                          if (yoloPct >= aiThresholdPct) {
+                                              updateStatus("THẤY ! (Y:$yoloPct%) -> GIẬT NGAY!")
+                                              state = BotState.REELING
+                                              continue
+                                          }
+
+                                          val fishTag = if (filterLevel > 0 && lastFishGrade > 0) "B$lastFishGrade | " else ""
+                                          updateStatus("${fishTag}N:$diffPct% Y:$yoloPct%")
                                       }
-                                      Thread.sleep(16)
+                                      Thread.sleep(if (ecoMode) 35L else 15L)
                                   }
 
                                   BotState.REELING -> {
-                                      // Phản xạ siêu nhanh 15-45ms để bắt kịp cá to chớp nhanh
-                                      Thread.sleep(Random.nextLong(15L, 45L))
                                       tapDotCenter(reelDot)
                                       bitesSinceBait++
                                       Thread.sleep(Random.nextLong(2100L, 2500L))
@@ -1748,14 +1737,14 @@ jobs:
                                               }
                                               if (collectItem != null) {
                                                   ocrLastTag = collectItem.raw.take(8)
-                                                  updateStatus("OCR thấy '${collectItem.raw}' -> BẤM!")
+                                                  updateStatus("OCR bấm '${collectItem.raw}'")
                                                   tapPoint(collectItem.cx, collectItem.cy)
                                                   stored = true
                                                   break
                                               }
                                               updateStatus("OCR tìm nút thu hoạch/rác...")
                                           }
-                                          Thread.sleep(160)
+                                          Thread.sleep(if (ecoMode) 220L else 160L)
                                       }
 
                                       if (stored) {
@@ -1775,27 +1764,8 @@ jobs:
 
                                           if (catchCount % 35 == 0) {
                                               val restSec = Random.nextInt(15, 26)
-                                              updateStatus("Nghỉ phiên ${restSec}s (#$catchCount)...")
+                                              updateStatus("Nghỉ phiên ${restSec}s (Cá: $catchCount)...")
                                               Thread.sleep(restSec * 1000L)
-                                          }
-                                      }
-                                      state = BotState.CASTING
-                                  }
-
-                                  BotState.REPAIRING -> {
-                                      updateStatus("Bấm sửa cần -> tìm giá tiền...")
-                                      tapDotCenter(repairDot)
-                                      Thread.sleep(Random.nextLong(950L, 1250L))
-                                      val bmp = getLatestFrameCopy()
-                                      if (bmp != null) {
-                                          val items = ocrHelper?.scan(bmp, getPanelExcludeRect()) ?: emptyList()
-                                          bmp.recycle()
-                                          val confirm = ocrHelper?.findRepairPriceOrConfirm(items, screenW, screenH)
-                                          if (confirm != null) {
-                                              ocrLastTag = confirm.raw.take(8)
-                                              updateStatus("OCR bấm tiền/sửa '${confirm.raw}'")
-                                              tapPoint(confirm.cx, confirm.cy)
-                                              Thread.sleep(1100)
                                           }
                                       }
                                       state = BotState.CASTING
@@ -1843,6 +1813,7 @@ jobs:
                               Thread.sleep(500)
                           }
                       }
+                      isWaitingBite = false
                       if (!isRunning) {
                           mainHandler.post {
                               toggleBtn.text = "▶ BẮT ĐẦU"
@@ -1861,6 +1832,7 @@ jobs:
 
               override fun onDestroy() {
                   isRunning = false
+                  isWaitingBite = false
                   mainHandler.removeCallbacks(fpsRunnable)
                   mainHandler.removeCallbacks(previewRunnable)
                   super.onDestroy()
@@ -1868,7 +1840,6 @@ jobs:
                   if (::roiBox.isInitialized) windowManager.removeView(roiBox)
                   if (::castDot.isInitialized) windowManager.removeView(castDot)
                   if (::reelDot.isInitialized) windowManager.removeView(reelDot)
-                  if (::repairDot.isInitialized) windowManager.removeView(repairDot)
                   if (::baitDot.isInitialized) windowManager.removeView(baitDot)
                   virtualDisplay?.release()
                   imageReader?.close()
@@ -1922,13 +1893,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v10.5 Pro (Hybrid !)"
+                      text = "FishBot v10.5.2 Pro (Eco)"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Bắt dấu ! Kép (YOLO + Trừ nền tách cụm không phụ thuộc màu)\n• Tiết kiệm RAM: chỉ nạp AI lọc bóng khi bật LỌC + tách luồng riêng\n• Giật tức thì ở khung đầu tiên (15–45ms) & chờ cá to 36 giây\n• Tự gắn mồi sau 5 lần + OCR tiền sửa cần (100–5000) & nút rác/rương."
+                      text = "• Nút 🔋 PIN riêng: hạ đèn nền 1%, tắt ảnh xem trước, hạ nhịp CPU\n• Hiện cố định số cá câu được (Cá: XX) trên dòng trạng thái xanh\n• Đã bỏ ô sửa cần thừa (OCR tự bấm giá sửa 100–5000 khi cần hỏng)\n• Giật tức thì 0ms + Tự bấm X đóng bảng mồi."
                       textSize = 12.5f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 12, 0, 20)
@@ -1960,14 +1931,14 @@ jobs:
                   }
 
                   val btnAccess = Button(this).apply {
-                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v10.5)"
+                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v10.5.2)"
                       setOnClickListener {
                           startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                       }
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "3. Khởi động Bảng điều khiển v10.5"
+                      text = "3. Khởi động Bảng điều khiển v10.5.2"
                       setOnClickListener {
                           prefs.edit().putString("gemini_api_key", apiInput.text.toString().trim()).apply()
                           if (!Settings.canDrawOverlays(this@MainActivity)) {
@@ -2012,8 +1983,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v10.5 Pro
+      - name: Upload APK v10.5.2 Pro
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v10.5-PRO
+          name: PlayTogether-FishBot-v10.5.2-PRO
           path: app/build/outputs/apk/debug/app-debug.apk
