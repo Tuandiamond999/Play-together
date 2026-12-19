@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v10.3 Pro (Weather-Hardened YOLO + Sliding Hits + Peak%)
+name: Build Play Together Fishing Bot v10.4 Pro (B1-B6 + AutoBait + RepairPrice + TrashOCR)
 
 on:
   push:
@@ -50,7 +50,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v10.3 Pro
+      - name: Generate Android Project v10.4 Pro
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -71,7 +71,7 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = "PlayTogetherBotV103"
+          rootProject.name = "PlayTogetherBotV104"
           include ':app'
           EOF
 
@@ -102,8 +102,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 103
-                  versionName "10.3-PRO"
+                  versionCode 104
+                  versionName "10.4-PRO"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -139,8 +139,8 @@ jobs:
 
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
-              <string name="app_name">FishBot v10.3</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v10.3 AI</string>
+              <string name="app_name">FishBot v10.4</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v10.4 AI</string>
           </resources>
           EOF
 
@@ -222,7 +222,6 @@ jobs:
                   inputName = session.inputNames.iterator().next()
               }
 
-              // Trả về độ tin cậy cao nhất (0..100%) của dấu ! dáng đứng trong ô đỏ
               fun detectMarkConfidencePct(roiBitmap: Bitmap): Int {
                   val resized = Bitmap.createScaledBitmap(roiBitmap, inputSize, inputSize, true)
                   val pixels = IntArray(inputSize * inputSize)
@@ -254,7 +253,7 @@ jobs:
                                   if (score > bestConf) {
                                       val w = channels[2][i]
                                       val h = channels[3][i]
-                                      if (h > w * 1.0f && h >= 28f && h <= 295f && w <= 220f) {
+                                      if (h > w * 1.0f && h >= 26f && h <= 295f && w <= 225f) {
                                           bestConf = score
                                       }
                                   }
@@ -302,7 +301,7 @@ jobs:
                   inputName = session.inputNames.iterator().next()
               }
 
-              fun detectBestFish(bitmap: Bitmap, confThreshold: Float = 0.30f): FishDetection? {
+              fun detectBestFish(bitmap: Bitmap, confThreshold: Float = 0.28f): FishDetection? {
                   val resized = Bitmap.createScaledBitmap(bitmap, inputSize, inputSize, true)
                   val pixels = IntArray(inputSize * inputSize)
                   resized.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
@@ -406,27 +405,60 @@ jobs:
                   }
               }
 
-              fun findKeepButton(items: List<OcrItem>, screenH: Int): OcrItem? {
+              // Bắt trọn nút thu hoạch cá, rác (gấu bông, cửa xe...) và rương/phần thưởng; né Khoe/Chia sẻ/Quảng cáo
+              fun findCollectOrRewardButton(items: List<OcrItem>, screenH: Int): OcrItem? {
                   return items.firstOrNull {
-                      it.cy > screenH * 0.55f && (
-                          it.norm.contains("bao quan") ||
-                          it.norm.contains("baoquan") ||
-                          (it.norm.contains("quan") && it.norm.length <= 12) ||
-                          it.norm == "store" ||
-                          it.norm == "keep"
+                      val n = it.norm
+                      val isForbidden = n.contains("khoe") || n.contains("chia se") || n.contains("quang cao") || n.contains("xem")
+                      !isForbidden && it.cy > screenH * 0.52f && (
+                          n.contains("bao quan") ||
+                          n.contains("baoquan") ||
+                          (n.contains("quan") && n.length <= 12) ||
+                          n == "nhan" || n.contains("nhan ngay") || n.contains("nhan qua") ||
+                          n.contains("xac nhan") || n == "ok" || n.contains("dong y") ||
+                          n == "mo" || n.contains("mo ruong") || n == "dong" ||
+                          n.contains("tiep tuc") || n.contains("bo vao tui") || n == "cat" ||
+                          n.contains("vut bo") || n == "store" || n == "keep" || n == "claim" || n == "open"
                       )
                   }
               }
 
-              fun findRepairOrConfirm(items: List<OcrItem>): OcrItem? {
+              // Tìm nút sửa cần: ưu tiên chữ sửa/xác nhận hoặc nút chứa số tiền sửa (100..5000) ở vùng hộp thoại giữa-dưới
+              fun findRepairPriceOrConfirm(items: List<OcrItem>, screenW: Int, screenH: Int): OcrItem? {
+                  // 1. Kiểm tra nút chữ trước
+                  val textBtn = items.firstOrNull {
+                      it.cy > screenH * 0.45f && (
+                          it.norm.contains("xac nhan") ||
+                          it.norm.contains("dong y") ||
+                          it.norm.contains("sua chua") ||
+                          it.norm == "sua" ||
+                          it.norm == "repair" ||
+                          it.norm == "ok" ||
+                          it.norm.contains("ket noi lai")
+                      )
+                  }
+                  if (textBtn != null) return textBtn
+
+                  // 2. Kiểm tra nút chỉ ghi số tiền sửa cần (100..5000) trong hộp thoại giữa màn hình
                   return items.firstOrNull {
-                      it.norm.contains("xac nhan") ||
-                      it.norm.contains("dong y") ||
-                      it.norm.contains("sua chua") ||
-                      it.norm == "sua" ||
-                      it.norm == "repair" ||
-                      it.norm == "ok" ||
-                      it.norm.contains("ket noi lai")
+                      it.cx in (screenW * 0.25f)..(screenW * 0.78f) &&
+                      it.cy in (screenH * 0.48f)..(screenH * 0.88f) && run {
+                          val digits = it.norm.replace(",", "").replace(".", "").replace(" ", "")
+                          val num = digits.toIntOrNull()
+                          num != null && num in 100..5000
+                      }
+                  }
+              }
+
+              // Tìm nút "Miễn phí" hoặc "Gắn mồi" ở góc dưới phải bảng Chọn mồi
+              fun findBaitActionButton(items: List<OcrItem>, screenW: Int, screenH: Int): OcrItem? {
+                  return items.firstOrNull {
+                      it.cx > screenW * 0.55f && it.cy > screenH * 0.70f && (
+                          it.norm.contains("mien phi") ||
+                          it.norm.contains("gan moi") ||
+                          it.norm == "free" ||
+                          it.norm == "equip"
+                      )
                   }
               }
 
@@ -493,7 +525,7 @@ jobs:
                       val prompt = """
                           You are an automation assistant for the mobile game Play Together.
                           The fishing bot is stuck. Inspect this screenshot:
-                          - If there is a Captcha, popup dialog, event card, reward box, disconnect notice, repair button, or Store ("Bảo quản") button blocking fishing, return the exact normalized coordinates (x_norm, y_norm between 0.0 and 1.0) to tap to solve or close it.
+                          - If there is a Captcha, popup dialog, event card, reward box, disconnect notice, repair price button, or Store ("Bảo quản") button blocking fishing, return the exact normalized coordinates (x_norm, y_norm between 0.0 and 1.0) to tap to solve or close it.
                           - Return ONLY valid JSON with no markdown:
                           {"action":"TAP","x_norm":0.5,"y_norm":0.5,"reason":"short vietnamese reason"}
                           - If nothing can be tapped safely, return:
@@ -594,8 +626,8 @@ jobs:
               }
 
               fun tapHumanized(x: Float, y: Float, onResult: ((String) -> Unit)? = null) {
-                  val jitterX = Random.nextInt(-6, 7).toFloat()
-                  val jitterY = Random.nextInt(-6, 7).toFloat()
+                  val jitterX = Random.nextInt(-5, 6).toFloat()
+                  val jitterY = Random.nextInt(-5, 6).toFloat()
                   val duration = Random.nextLong(50L, 95L)
                   val tx = (x + jitterX).coerceAtLeast(5f)
                   val ty = (y + jitterY).coerceAtLeast(5f)
@@ -610,7 +642,7 @@ jobs:
                           .build()
                       val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
                           override fun onCompleted(gestureDescription: GestureDescription?) {
-                              onResult?.invoke("OK (${tx.toInt()},${ty.toInt()})")
+                              onResult?.invoke("OK")
                           }
                           override fun onCancelled(gestureDescription: GestureDescription?) {
                               onResult?.invoke("BỊ HỦY")
@@ -664,7 +696,7 @@ jobs:
           import kotlin.math.abs
           import kotlin.random.Random
 
-          enum class BotState { IDLE, CASTING, WAITING_BITE, REELING, COLLECTING, REPAIRING, VLM_RECOVERY }
+          enum class BotState { IDLE, BAITING, CASTING, WAITING_BITE, REELING, COLLECTING, REPAIRING, VLM_RECOVERY }
 
           class FishingOverlayService : Service() {
 
@@ -678,16 +710,19 @@ jobs:
               private lateinit var toggleBtn: Button
               private lateinit var filterBtn: Button
               private lateinit var repairBtn: Button
+              private lateinit var baitBtn: Button
 
               private lateinit var roiBox: View
               private lateinit var castDot: TextView
               private lateinit var reelDot: TextView
               private lateinit var repairDot: TextView
+              private lateinit var baitDot: TextView
 
               private lateinit var roiParams: WindowManager.LayoutParams
               private lateinit var castParams: WindowManager.LayoutParams
               private lateinit var reelParams: WindowManager.LayoutParams
               private lateinit var repairParams: WindowManager.LayoutParams
+              private lateinit var baitParams: WindowManager.LayoutParams
 
               private var mediaProjection: MediaProjection? = null
               private var virtualDisplay: VirtualDisplay? = null
@@ -711,8 +746,10 @@ jobs:
               @Volatile private var projectionAlive = false
 
               @Volatile private var isRunning = false
-              @Volatile private var filterMode = 0
+              // 0: TẮT, 1: >=B2, 2: >=B3, 3: >=B4, 4: >=B5, 5: BÓNG 6
+              @Volatile private var filterLevel = 0
               @Volatile private var autoRepair = true
+              @Volatile private var autoBait = false
               @Volatile private var aiThresholdPct = 35
               @Volatile private var lastPeakPct = 0
               private var roiSizeDp = 86
@@ -725,6 +762,7 @@ jobs:
               private var screenH = 720
               private var densityDpi = 320
               private var catchCount = 0
+              private var bitesSinceBait = 5 // Bắt đầu sẽ gắn mồi ngay lượt đầu nếu bật autoBait
 
               private val fpsRunnable = object : Runnable {
                   override fun run() {
@@ -806,7 +844,7 @@ jobs:
                   } else {
                       val markTag = if (markDetector != null) "YOLO!" else "SHAPE"
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      val msg = if (markLoadErr != null) "v10.3 | Lỗi AI: $markLoadErr" else "v10.3 sẵn sàng | $markTag$vlmTag"
+                      val msg = if (markLoadErr != null) "v10.4 | Lỗi AI: $markLoadErr" else "v10.4 sẵn sàng | $markTag$vlmTag"
                       updateStatus(msg, if (markLoadErr != null) Color.RED else Color.BLACK)
                   }
               }
@@ -868,7 +906,7 @@ jobs:
 
                   if (virtualDisplay == null) {
                       virtualDisplay = mediaProjection?.createVirtualDisplay(
-                          "FishBotV103",
+                          "FishBotV104",
                           screenW, screenH, densityDpi,
                           DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                           newReader.surface, null, captureHandler
@@ -901,17 +939,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v103"
+                  val channelId = "fish_bot_v104"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v10.3 Pro", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v10.4 Pro", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v10.3 Pro")
-                      .setContentText("YOLO v3 dấu ! trơn + Cửa sổ trượt + Peak%")
+                      .setContentTitle("FishBot v10.4 Pro")
+                      .setContentText("Lọc B1-B6 + Auto Mồi + OCR Sửa cần & Rác")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(103, notif)
+                  startForeground(104, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int): WindowManager.LayoutParams {
@@ -937,9 +975,9 @@ jobs:
 
               private fun compactBtn(label: String): Button = Button(this).apply {
                   text = label
-                  textSize = 11f
+                  textSize = 10.5f
                   minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
-                  setPadding(dp(5), dp(3), dp(5), dp(3))
+                  setPadding(dp(4), dp(3), dp(4), dp(3))
                   layoutParams = LinearLayout.LayoutParams(
                       LinearLayout.LayoutParams.MATCH_PARENT,
                       LinearLayout.LayoutParams.WRAP_CONTENT
@@ -955,29 +993,39 @@ jobs:
                   roiSizeText.text = "Ô:$roiSizeDp"
               }
 
+              // Quy đổi kích thước bóng YOLO (trên khung 640px) sang cấp Bóng 1..6
+              private fun estimateShadowGrade(sizePx: Float): Int = when {
+                  sizePx < 28f -> 1
+                  sizePx < 42f -> 2
+                  sizePx < 58f -> 3
+                  sizePx < 76f -> 4
+                  sizePx < 98f -> 5
+                  else -> 6
+              }
+
               private fun setupOverlays() {
                   panelView = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       setBackgroundColor(Color.parseColor("#F2FFFFFF"))
-                      setPadding(dp(7), dp(5), dp(7), dp(5))
+                      setPadding(dp(6), dp(4), dp(6), dp(4))
                   }
 
                   statusText = TextView(this).apply {
                       text = "Đang khởi tạo..."
                       setTextColor(Color.BLACK)
-                      textSize = 11f
+                      textSize = 10.5f
                       maxLines = 2
                   }
 
                   diagText = TextView(this).apply {
                       text = "FPS:0 | -"
                       setTextColor(Color.parseColor("#1565C0"))
-                      textSize = 10f
+                      textSize = 9.5f
                       maxLines = 2
                   }
 
                   previewImg = ImageView(this).apply {
-                      layoutParams = LinearLayout.LayoutParams(dp(60), dp(60)).apply {
+                      layoutParams = LinearLayout.LayoutParams(dp(56), dp(56)).apply {
                           gravity = Gravity.CENTER_HORIZONTAL
                           topMargin = dp(2)
                           bottomMargin = dp(2)
@@ -989,17 +1037,13 @@ jobs:
                   val threshRow = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
                       gravity = Gravity.CENTER
-                      layoutParams = LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          LinearLayout.LayoutParams.WRAP_CONTENT
-                      )
                   }
                   val btnMinus = Button(this).apply {
                       text = "-"
-                      textSize = 13f
+                      textSize = 12f
                       minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
                       setPadding(0, dp(1), 0, dp(1))
-                      layoutParams = LinearLayout.LayoutParams(dp(34), dp(26))
+                      layoutParams = LinearLayout.LayoutParams(dp(32), dp(24))
                       setOnClickListener {
                           aiThresholdPct = (aiThresholdPct - 5).coerceAtLeast(15)
                           threshText.text = "Ng: $aiThresholdPct%"
@@ -1008,16 +1052,16 @@ jobs:
                   threshText = TextView(this).apply {
                       text = "Ng: $aiThresholdPct%"
                       setTextColor(Color.BLACK)
-                      textSize = 11f
+                      textSize = 10.5f
                       gravity = Gravity.CENTER
                       layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                   }
                   val btnPlus = Button(this).apply {
                       text = "+"
-                      textSize = 13f
+                      textSize = 12f
                       minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
                       setPadding(0, dp(1), 0, dp(1))
-                      layoutParams = LinearLayout.LayoutParams(dp(34), dp(26))
+                      layoutParams = LinearLayout.LayoutParams(dp(32), dp(24))
                       setOnClickListener {
                           aiThresholdPct = (aiThresholdPct + 5).coerceAtMost(95)
                           threshText.text = "Ng: $aiThresholdPct%"
@@ -1037,25 +1081,25 @@ jobs:
                   }
                   val btnRoiMinus = Button(this).apply {
                       text = "▭-"
-                      textSize = 10f
+                      textSize = 9.5f
                       minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
                       setPadding(0, dp(1), 0, dp(1))
-                      layoutParams = LinearLayout.LayoutParams(dp(36), dp(24))
+                      layoutParams = LinearLayout.LayoutParams(dp(34), dp(22))
                       setOnClickListener { resizeRoiBox(-8) }
                   }
                   roiSizeText = TextView(this).apply {
                       text = "Ô:$roiSizeDp"
                       setTextColor(Color.DKGRAY)
-                      textSize = 10.5f
+                      textSize = 10f
                       gravity = Gravity.CENTER
                       layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                   }
                   val btnRoiPlus = Button(this).apply {
                       text = "▭+"
-                      textSize = 10f
+                      textSize = 9.5f
                       minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
                       setPadding(0, dp(1), 0, dp(1))
-                      layoutParams = LinearLayout.LayoutParams(dp(36), dp(24))
+                      layoutParams = LinearLayout.LayoutParams(dp(34), dp(22))
                       setOnClickListener { resizeRoiBox(8) }
                   }
                   roiRow.addView(btnRoiMinus)
@@ -1080,10 +1124,13 @@ jobs:
 
                   filterBtn = compactBtn("LỌC: TẮT").apply {
                       setOnClickListener {
-                          filterMode = (filterMode + 1) % 3
-                          text = when (filterMode) {
-                              1 -> "LỌC: >VỪA"
-                              2 -> "LỌC: CHỈ TO"
+                          filterLevel = (filterLevel + 1) % 6
+                          text = when (filterLevel) {
+                              1 -> "LỌC: >=B2"
+                              2 -> "LỌC: >=B3"
+                              3 -> "LỌC: >=B4"
+                              4 -> "LỌC: >=B5"
+                              5 -> "LỌC: BÓNG 6"
                               else -> "LỌC: TẮT"
                           }
                       }
@@ -1094,6 +1141,14 @@ jobs:
                           autoRepair = !autoRepair
                           text = if (autoRepair) "🔧: BẬT" else "🔧: TẮT"
                           repairDot.visibility = if (autoRepair) View.VISIBLE else View.GONE
+                      }
+                  }
+
+                  baitBtn = compactBtn("MỒI: TẮT").apply {
+                      setOnClickListener {
+                          autoBait = !autoBait
+                          text = if (autoBait) "MỒI: BẬT" else "MỒI: TẮT"
+                          baitDot.visibility = if (autoBait) View.VISIBLE else View.GONE
                       }
                   }
 
@@ -1109,9 +1164,10 @@ jobs:
                   panelView.addView(toggleBtn)
                   panelView.addView(filterBtn)
                   panelView.addView(repairBtn)
+                  panelView.addView(baitBtn)
                   panelView.addView(closeBtn)
 
-                  val panelParams = createOverlayParams(dp(166), WindowManager.LayoutParams.WRAP_CONTENT, dp(8), dp(8))
+                  val panelParams = createOverlayParams(dp(162), WindowManager.LayoutParams.WRAP_CONTENT, dp(8), dp(8))
                   makeDraggable(panelView, panelParams)
                   windowManager.addView(panelView, panelParams)
 
@@ -1140,13 +1196,20 @@ jobs:
                   repairParams = createOverlayParams(dp(38), dp(38), (screenW * 0.65f).toInt(), (screenH * 0.45f).toInt())
                   makeDraggable(repairDot, repairParams)
                   windowManager.addView(repairDot, repairParams)
+
+                  baitDot = createDot("+MỒI", Color.parseColor("#CC8E24AA")).apply {
+                      visibility = View.GONE
+                  }
+                  baitParams = createOverlayParams(dp(38), dp(38), (screenW * 0.88f).toInt(), (screenH * 0.54f).toInt())
+                  makeDraggable(baitDot, baitParams)
+                  windowManager.addView(baitDot, baitParams)
               }
 
               private fun createDot(label: String, color: Int): TextView = TextView(this).apply {
                   text = label
                   gravity = Gravity.CENTER
                   setTextColor(Color.WHITE)
-                  textSize = 11f
+                  textSize = 10f
                   background = GradientDrawable().apply {
                       shape = GradientDrawable.OVAL
                       setColor(color)
@@ -1163,10 +1226,12 @@ jobs:
                   castParams.flags = flags
                   reelParams.flags = flags
                   repairParams.flags = flags
+                  baitParams.flags = flags
                   windowManager.updateViewLayout(roiBox, roiParams)
                   windowManager.updateViewLayout(castDot, castParams)
                   windowManager.updateViewLayout(reelDot, reelParams)
                   windowManager.updateViewLayout(repairDot, repairParams)
+                  windowManager.updateViewLayout(baitDot, baitParams)
               }
 
               private fun setOverlaysVisible(visible: Boolean) {
@@ -1176,6 +1241,7 @@ jobs:
                       castDot.visibility = vis
                       reelDot.visibility = vis
                       if (autoRepair) repairDot.visibility = vis
+                      if (autoBait) baitDot.visibility = vis
                   }
               }
 
@@ -1303,7 +1369,7 @@ jobs:
 
               private fun startBotLoop() {
                   botExecutor.execute {
-                      var state = BotState.CASTING
+                      var state = if (autoBait && bitesSinceBait >= 5) BotState.BAITING else BotState.CASTING
                       var stateStartTime = System.currentTimeMillis()
                       var bgR: FloatArray? = null
                       var bgG: FloatArray? = null
@@ -1320,7 +1386,44 @@ jobs:
                           try {
                               val now = System.currentTimeMillis()
                               when (state) {
+                                  BotState.BAITING -> {
+                                      updateStatus("Tự gắn mồi câu...")
+                                      tapDotCenter(baitDot)
+                                      Thread.sleep(900)
+
+                                      // Chọn ô mồi đầu tiên trong bảng Chọn mồi
+                                      tapPoint(screenW * 0.46f, screenH * 0.30f)
+                                      Thread.sleep(650)
+
+                                      val bmp = getLatestFrameCopy()
+                                      var equipped = false
+                                      if (bmp != null) {
+                                          val items = ocrHelper?.scan(bmp, getPanelExcludeRect()) ?: emptyList()
+                                          bmp.recycle()
+                                          val baitAction = ocrHelper?.findBaitActionButton(items, screenW, screenH)
+                                          if (baitAction != null) {
+                                              ocrLastTag = baitAction.raw.take(8)
+                                              updateStatus("OCR bấm '${baitAction.raw}'")
+                                              tapPoint(baitAction.cx, baitAction.cy)
+                                              equipped = true
+                                              Thread.sleep(950)
+                                          }
+                                      }
+                                      if (!equipped) {
+                                          // Đóng bảng Chọn mồi bằng nút X góc trên phải nếu không thấy nút gắn
+                                          tapPoint(screenW * 0.86f, screenH * 0.08f)
+                                          Thread.sleep(650)
+                                      }
+                                      bitesSinceBait = 0
+                                      state = BotState.CASTING
+                                  }
+
                                   BotState.CASTING -> {
+                                      if (autoBait && bitesSinceBait >= 5) {
+                                          state = BotState.BAITING
+                                          continue
+                                      }
+
                                       updateStatus("Quăng cần... (#$catchCount)")
                                       tapDotCenter(castDot)
                                       Thread.sleep(Random.nextLong(1250L, 1550L))
@@ -1328,21 +1431,21 @@ jobs:
                                       val checkBmp = getLatestFrameCopy()
                                       if (checkBmp != null) {
                                           val items = ocrHelper?.scan(checkBmp, getPanelExcludeRect()) ?: emptyList()
-                                          val keepItem = ocrHelper?.findKeepButton(items, screenH)
-                                          val repairItem = ocrHelper?.findRepairOrConfirm(items)
+                                          val keepItem = ocrHelper?.findCollectOrRewardButton(items, screenH)
+                                          val repairItem = ocrHelper?.findRepairPriceOrConfirm(items, screenW, screenH)
                                           val menuStillUp = ocrHelper?.isTopRightMenuVisible(items, screenW, screenH) == true
                                           checkBmp.recycle()
 
                                           if (keepItem != null) {
-                                              ocrLastTag = "B.Quản"
-                                              updateStatus("OCR thấy Bảo quản -> BẤM!")
+                                              ocrLastTag = keepItem.raw.take(8)
+                                              updateStatus("OCR bấm '${keepItem.raw}'")
                                               tapPoint(keepItem.cx, keepItem.cy)
                                               Thread.sleep(1150)
                                               continue
                                           }
                                           if (repairItem != null) {
                                               ocrLastTag = repairItem.raw.take(8)
-                                              updateStatus("OCR thấy '${repairItem.raw}' -> BẤM!")
+                                              updateStatus("OCR sửa '${repairItem.raw}'")
                                               tapPoint(repairItem.cx, repairItem.cy)
                                               Thread.sleep(1150)
                                               continue
@@ -1433,14 +1536,16 @@ jobs:
                                                   continue
                                               }
 
-                                              if (filterMode > 0 && fishDetector != null && now - lastAiCheck > 1200L) {
+                                              // Lọc bóng cá đủ 6 cấp (B1..B6)
+                                              if (filterLevel > 0 && fishDetector != null && now - lastAiCheck > 1100L) {
                                                   lastAiCheck = now
-                                                  val fish = fishDetector?.detectBestFish(bmp, 0.30f)
+                                                  val fish = fishDetector?.detectBestFish(bmp, 0.28f)
                                                   if (fish != null) {
-                                                      val minSize = if (filterMode == 1) 45f else 75f
-                                                      if (fish.sizePx < minSize) {
+                                                      val grade = estimateShadowGrade(fish.sizePx)
+                                                      val minGrade = filterLevel + 1 // 1->B2, 2->B3, 3->B4, 4->B5, 5->B6
+                                                      if (grade < minGrade) {
                                                           smallShadowStrikes++
-                                                          updateStatus("Bóng nhỏ (${fish.sizePx.toInt()}) [$smallShadowStrikes/2]")
+                                                          updateStatus("Bóng B$grade (${fish.sizePx.toInt()}px) < B$minGrade [$smallShadowStrikes/2]")
                                                           if (smallShadowStrikes >= 2) {
                                                               bmp.recycle()
                                                               tapDotCenter(reelDot)
@@ -1450,12 +1555,12 @@ jobs:
                                                           }
                                                       } else {
                                                           smallShadowStrikes = 0
-                                                          updateStatus("Bóng đạt | AI:$confPct% (M:$lastPeakPct%)")
+                                                          updateStatus("Bóng B$grade (${fish.sizePx.toInt()}px) | AI:$confPct%")
                                                       }
                                                   } else {
                                                       updateStatus("Rình ! | AI:$confPct% (M:$lastPeakPct%)")
                                                   }
-                                              } else if (filterMode == 0) {
+                                              } else if (filterLevel == 0) {
                                                   updateStatus("Rình ! | AI:$confPct% (M:$lastPeakPct%)")
                                               }
                                           }
@@ -1467,6 +1572,7 @@ jobs:
                                   BotState.REELING -> {
                                       Thread.sleep(Random.nextLong(60L, 140L))
                                       tapDotCenter(reelDot)
+                                      bitesSinceBait++
                                       Thread.sleep(Random.nextLong(2100L, 2500L))
                                       state = BotState.COLLECTING
                                   }
@@ -1480,7 +1586,7 @@ jobs:
                                           if (bmp != null) {
                                               val items = ocrHelper?.scan(bmp, getPanelExcludeRect()) ?: emptyList()
                                               bmp.recycle()
-                                              val keepItem = ocrHelper?.findKeepButton(items, screenH)
+                                              val collectItem = ocrHelper?.findCollectOrRewardButton(items, screenH)
                                               val escaped = ocrHelper?.isFishEscapedText(items) == true
 
                                               if (escaped) {
@@ -1488,14 +1594,14 @@ jobs:
                                                   updateStatus("Cá sổng -> Quăng lại ngay")
                                                   break
                                               }
-                                              if (keepItem != null) {
-                                                  ocrLastTag = "B.Quản"
-                                                  updateStatus("OCR thấy Bảo quản -> BẤM!")
-                                                  tapPoint(keepItem.cx, keepItem.cy)
+                                              if (collectItem != null) {
+                                                  ocrLastTag = collectItem.raw.take(8)
+                                                  updateStatus("OCR thấy '${collectItem.raw}' -> BẤM!")
+                                                  tapPoint(collectItem.cx, collectItem.cy)
                                                   stored = true
                                                   break
                                               }
-                                              updateStatus("OCR tìm nút Bảo quản...")
+                                              updateStatus("OCR tìm nút thu hoạch/rác...")
                                           }
                                           Thread.sleep(160)
                                       }
@@ -1503,17 +1609,15 @@ jobs:
                                       if (stored) {
                                           catchCount++
                                           Thread.sleep(Random.nextLong(1200L, 1500L))
+                                          // Quét thêm 1 nhịp phòng trường hợp mở rương/rác hiện thêm bảng xác nhận thứ 2
                                           val bmp2 = getLatestFrameCopy()
                                           if (bmp2 != null) {
                                               val items2 = ocrHelper?.scan(bmp2, getPanelExcludeRect()) ?: emptyList()
                                               bmp2.recycle()
-                                              val keep2 = ocrHelper?.findKeepButton(items2, screenH)
-                                              val confirm2 = ocrHelper?.findRepairOrConfirm(items2)
-                                              if (keep2 != null) {
-                                                  tapPoint(keep2.cx, keep2.cy)
-                                                  Thread.sleep(900)
-                                              } else if (confirm2 != null) {
-                                                  tapPoint(confirm2.cx, confirm2.cy)
+                                              val nextBtn = ocrHelper?.findCollectOrRewardButton(items2, screenH)
+                                                  ?: ocrHelper?.findRepairPriceOrConfirm(items2, screenW, screenH)
+                                              if (nextBtn != null) {
+                                                  tapPoint(nextBtn.cx, nextBtn.cy)
                                                   Thread.sleep(900)
                                               }
                                           }
@@ -1528,19 +1632,19 @@ jobs:
                                   }
 
                                   BotState.REPAIRING -> {
-                                      updateStatus("Thử sửa cần trực tiếp...")
+                                      updateStatus("Bấm sửa cần -> tìm giá tiền...")
                                       tapDotCenter(repairDot)
-                                      Thread.sleep(Random.nextLong(900L, 1200L))
+                                      Thread.sleep(Random.nextLong(950L, 1250L))
                                       val bmp = getLatestFrameCopy()
                                       if (bmp != null) {
                                           val items = ocrHelper?.scan(bmp, getPanelExcludeRect()) ?: emptyList()
                                           bmp.recycle()
-                                          val confirm = ocrHelper?.findRepairOrConfirm(items)
+                                          val confirm = ocrHelper?.findRepairPriceOrConfirm(items, screenW, screenH)
                                           if (confirm != null) {
                                               ocrLastTag = confirm.raw.take(8)
-                                              updateStatus("OCR bấm '${confirm.raw}'")
+                                              updateStatus("OCR bấm tiền/sửa '${confirm.raw}'")
                                               tapPoint(confirm.cx, confirm.cy)
-                                              Thread.sleep(1000)
+                                              Thread.sleep(1100)
                                           }
                                       }
                                       state = BotState.CASTING
@@ -1614,6 +1718,7 @@ jobs:
                   if (::castDot.isInitialized) windowManager.removeView(castDot)
                   if (::reelDot.isInitialized) windowManager.removeView(reelDot)
                   if (::repairDot.isInitialized) windowManager.removeView(repairDot)
+                  if (::baitDot.isInitialized) windowManager.removeView(baitDot)
                   virtualDisplay?.release()
                   imageReader?.close()
                   mediaProjection?.stop()
@@ -1665,13 +1770,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v10.3 Pro (YOLO v3)"
+                      text = "FishBot v10.4 Pro"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Tự động nhận file mark_ai*.onnx mới nhất (không cần đổi tên)\n• Model v3 khớp dấu ! trơn không viền của Play Together\n• Ô đỏ rỗng co giãn được (▭-/▭+), cửa sổ trượt 3 khung + M:%\n• Dán Gemini API Key (tùy chọn) để tự xử lý Captcha/popup khi treo ngủ."
+                      text = "• Lọc bóng cá 6 cấp (B1 → B6) + hiển thị kích thước thực\n• OCR tự bấm số tiền sửa cần (100–5000)\n• Tự gắn mồi miễn phí sau mỗi 5 lần cá cắn (nút MỒI: BẬT)\n• OCR bắt trọn cá, rác (gấu bông, cửa xe) & rương phần thưởng."
                       textSize = 12.5f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 12, 0, 20)
@@ -1703,14 +1808,14 @@ jobs:
                   }
 
                   val btnAccess = Button(this).apply {
-                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v10.3)"
+                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v10.4)"
                       setOnClickListener {
                           startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                       }
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "3. Khởi động Bảng điều khiển v10.3"
+                      text = "3. Khởi động Bảng điều khiển v10.4"
                       setOnClickListener {
                           prefs.edit().putString("gemini_api_key", apiInput.text.toString().trim()).apply()
                           if (!Settings.canDrawOverlays(this@MainActivity)) {
@@ -1755,8 +1860,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v10.3 Pro
+      - name: Upload APK v10.4 Pro
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v10.3-PRO
+          name: PlayTogether-FishBot-v10.4-PRO
           path: app/build/outputs/apk/debug/app-debug.apk
