@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v9.5.1 Pro (Full Auto + Green Store Detect)
+name: Build Play Together Fishing Bot v9.5.2 Pro (Hollow Store + Fast Bg Reset)
 
 on:
   push:
@@ -13,19 +13,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Copy best.onnx to assets as fish_ai.onnx
+      - name: Copy best.onnx to assets as fish_ai.onnx (optional)
         run: |
           if [ -f "best.onnx" ]; then
             mkdir -p app/src/main/assets
             cp best.onnx app/src/main/assets/fish_ai.onnx
+            ls -lh app/src/main/assets/fish_ai.onnx
           elif [ -f "fish_ai.onnx" ]; then
             mkdir -p app/src/main/assets
             cp fish_ai.onnx app/src/main/assets/fish_ai.onnx
-          elif [ ! -f "app/src/main/assets/fish_ai.onnx" ]; then
-            echo "ERROR: Không tìm thấy file best.onnx hoặc fish_ai.onnx!"
-            exit 1
+            ls -lh app/src/main/assets/fish_ai.onnx
+          elif [ -f "app/src/main/assets/fish_ai.onnx" ]; then
+            ls -lh app/src/main/assets/fish_ai.onnx
+          else
+            echo "WARNING: Không thấy file .onnx -> Bỏ qua, vẫn build APK bình thường!"
           fi
-          ls -lh app/src/main/assets/fish_ai.onnx
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -38,7 +40,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v9.5.1 Pro
+      - name: Generate Android Project v9.5.2 Pro
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -59,7 +61,7 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = "PlayTogetherBotV951"
+          rootProject.name = "PlayTogetherBotV952"
           include ':app'
           EOF
 
@@ -90,8 +92,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 96
-                  versionName "9.5.1-PRO"
+                  versionCode 97
+                  versionName "9.5.2-PRO"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -126,8 +128,8 @@ jobs:
 
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
-              <string name="app_name">FishBot v9.5.1</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v9.5.1</string>
+              <string name="app_name">FishBot v9.5.2</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v9.5.2</string>
           </resources>
           EOF
 
@@ -436,7 +438,7 @@ jobs:
                   if (AutoTapService.instance == null) {
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
-                      updateStatus("v9.5.1 sẵn sàng | ONNX OK", Color.BLACK)
+                      updateStatus("v9.5.2 sẵn sàng | OK", Color.BLACK)
                   }
               }
 
@@ -465,7 +467,7 @@ jobs:
 
                   imageReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV951",
+                      "FishBotV952",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       imageReader?.surface, null, null
@@ -474,17 +476,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v951"
+                  val channelId = "fish_bot_v952"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v9.5.1", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v9.5.2", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v9.5.1")
-                      .setContentText("Auto nhận diện nút Bảo quản xanh lá + ONNX")
+                      .setContentTitle("FishBot v9.5.2")
+                      .setContentText("Vòng B.QUẢN trong suốt + Xả nền tức thì")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(96, notif)
+                  startForeground(97, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int): WindowManager.LayoutParams {
@@ -600,20 +602,6 @@ jobs:
                       }
                   }
 
-                  val testBtn = compactBtn("TEST BẤM CÂU").apply {
-                      setOnClickListener {
-                          if (AutoTapService.instance == null) {
-                              updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
-                          } else {
-                              setMarkersTouchable(false)
-                              tapDotCenter(castDot) { res ->
-                                  updateStatus("Test: $res", if (res.startsWith("OK")) Color.parseColor("#2E7D32") else Color.RED)
-                                  mainHandler.postDelayed({ if (!isRunning) setMarkersTouchable(true) }, 300)
-                              }
-                          }
-                      }
-                  }
-
                   filterBtn = compactBtn("LỌC: TẮT").apply {
                       setOnClickListener {
                           filterMode = (filterMode + 1) % 3
@@ -641,7 +629,6 @@ jobs:
                   panelView.addView(previewImg)
                   panelView.addView(threshRow)
                   panelView.addView(toggleBtn)
-                  panelView.addView(testBtn)
                   panelView.addView(filterBtn)
                   panelView.addView(repairBtn)
                   panelView.addView(closeBtn)
@@ -675,8 +662,20 @@ jobs:
                   makeDraggable(reelDot, reelParams)
                   windowManager.addView(reelDot, reelParams)
 
-                  storeDot = createDot("B.QUẢN", Color.parseColor("#CC8E24AA"))
-                  storeParams = createOverlayParams(100, 100, (screenW * 0.62f).toInt(), (screenH * 0.78f).toInt())
+                  // Vòng tròn rỗng ruột trong suốt ở giữa để soi đúng màu xanh lá nút Bảo quản
+                  storeDot = TextView(this).apply {
+                      text = "B.QUẢN"
+                      gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                      setTextColor(Color.parseColor("#D500F9"))
+                      textSize = 9f
+                      setPadding(0, 4, 0, 0)
+                      background = GradientDrawable().apply {
+                          shape = GradientDrawable.OVAL
+                          setColor(Color.TRANSPARENT)
+                          setStroke(5, Color.parseColor("#D500F9"))
+                      }
+                  }
+                  storeParams = createOverlayParams(110, 110, (screenW * 0.62f).toInt(), (screenH * 0.78f).toInt())
                   makeDraggable(storeDot, storeParams)
                   windowManager.addView(storeDot, storeParams)
 
@@ -776,14 +775,14 @@ jobs:
                   }
               }
 
-              // Soi xem tại tâm chấm tím B.QUẢN có hiện nút màu xanh lá (Bảo quản) không
-              private fun isGreenStoreButtonVisible(bmp: Bitmap): Boolean {
+              // Trả về tỉ lệ % pixel màu xanh lá ngay trong lòng vòng tròn B.QUẢN
+              private fun getGreenStorePercent(bmp: Bitmap): Int {
                   val loc = IntArray(2)
                   storeDot.getLocationOnScreen(loc)
                   val cx = loc[0] + storeDot.width / 2
-                  val cy = loc[1] + storeDot.height / 2
+                  val cy = loc[1] + storeDot.height / 2 + 6 // lệch nhẹ xuống dưới tránh chữ B.QUẢN ở mép trên
 
-                  val radius = 22
+                  val radius = 18
                   val sx = (cx - radius).coerceIn(0, bmp.width - 1)
                   val sy = (cy - radius).coerceIn(0, bmp.height - 1)
                   val ex = (cx + radius).coerceIn(sx + 1, bmp.width)
@@ -801,7 +800,7 @@ jobs:
                           val g = (p shr 8) and 0xFF
                           val b = p and 0xFF
                           Color.RGBToHSV(r, g, b, hsv)
-                          if (hsv[0] in 75f..165f && hsv[1] > 0.35f && hsv[2] > 0.35f) {
+                          if (hsv[0] in 70f..170f && hsv[1] > 0.30f && hsv[2] > 0.30f) {
                               greenCount++
                           }
                           total++
@@ -809,21 +808,20 @@ jobs:
                       }
                       y += 2
                   }
-                  return total > 0 && (greenCount.toFloat() / total) > 0.30f
+                  return if (total > 0) (greenCount * 100) / total else 0
               }
 
-              private fun tapDotCenter(view: View, onResult: ((String) -> Unit)? = null) {
+              private fun tapDotCenter(view: View) {
                   val svc = AutoTapService.instance
                   if (svc == null) {
                       updateStatus("LỖI: MẤT HT TIẾP CẬN!", Color.RED)
-                      onResult?.invoke("MẤT DỊCH VỤ")
                       return
                   }
                   val loc = IntArray(2)
                   view.getLocationOnScreen(loc)
                   val cx = loc[0] + view.width / 2f
                   val cy = loc[1] + view.height / 2f
-                  svc.tapHumanized(cx, cy, onResult)
+                  svc.tapHumanized(cx, cy)
               }
 
               private fun startBotLoop() {
@@ -848,7 +846,7 @@ jobs:
                                   BotState.CASTING -> {
                                       updateStatus("Quăng cần... (#$catchCount)")
                                       tapDotCenter(castDot)
-                                      Thread.sleep(Random.nextLong(1000L, 1250L))
+                                      Thread.sleep(Random.nextLong(1100L, 1350L))
                                       bgLuma = null
                                       smallShadowStrikes = 0
                                       lastAiCheck = System.currentTimeMillis()
@@ -891,6 +889,9 @@ jobs:
                                                   val isPinkRedPop = diff > 14f && r > 140 && (r - g > 25)
                                                   if (isBrightPop || isPinkRedPop) {
                                                       popPixels++
+                                                  } else if (luma < bgLuma!![i] - 8f) {
+                                                      // Xả nền chuẩn cực nhanh khi vừa đóng bảng cá sáng về nền nước tối
+                                                      bgLuma!![i] = bgLuma!![i] * 0.65f + luma * 0.35f
                                                   } else {
                                                       bgLuma!![i] = bgLuma!![i] * 0.98f + luma * 0.02f
                                                   }
@@ -950,34 +951,36 @@ jobs:
                                   }
 
                                   BotState.COLLECTING -> {
-                                      updateStatus("Chờ Bảo quản (xanh lá)...")
                                       val waitStart = System.currentTimeMillis()
                                       var foundStore = false
+                                      var lastPct = 0
 
-                                      while (isRunning && System.currentTimeMillis() - waitStart < 3500L) {
+                                      while (isRunning && System.currentTimeMillis() - waitStart < 4000L) {
                                           val bmp = captureScreen()
                                           if (bmp != null) {
-                                              val isGreen = isGreenStoreButtonVisible(bmp)
+                                              lastPct = getGreenStorePercent(bmp)
                                               bmp.recycle()
-                                              if (isGreen) {
+                                              updateStatus("Chờ B.Quản (Xanh: $lastPct%)")
+                                              if (lastPct >= 25) {
                                                   foundStore = true
                                                   break
                                               }
                                           }
-                                          Thread.sleep(120)
+                                          Thread.sleep(100)
                                       }
 
                                       if (foundStore) {
-                                          updateStatus("Thấy Bảo quản -> BẤM!")
+                                          updateStatus("Thấy B.Quản ($lastPct%) -> BẤM!")
                                           tapDotCenter(storeDot)
                                           catchCount++
-                                          Thread.sleep(Random.nextLong(600L, 850L))
+                                          Thread.sleep(Random.nextLong(1150L, 1400L))
 
+                                          // Kiểm tra nếu còn bảng cá mới / vương miện thì bấm thêm 1 nhịp
                                           val bmp2 = captureScreen()
                                           if (bmp2 != null) {
-                                              if (isGreenStoreButtonVisible(bmp2)) {
+                                              if (getGreenStorePercent(bmp2) >= 25) {
                                                   tapDotCenter(storeDot)
-                                                  Thread.sleep(450)
+                                                  Thread.sleep(900)
                                               }
                                               bmp2.recycle()
                                           }
@@ -987,7 +990,7 @@ jobs:
                                               Thread.sleep(Random.nextLong(2500L, 4000L))
                                           }
                                       } else {
-                                          updateStatus("Không thấy Bảo quản -> Quăng lại")
+                                          updateStatus("Không thấy B.Quản ($lastPct%) -> Quăng lại")
                                       }
                                       state = BotState.CASTING
                                   }
@@ -1066,13 +1069,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v9.5.1 Pro"
+                      text = "FishBot v9.5.2 Pro"
                       textSize = 20f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "Đặt đủ 4 chấm: CÂU (thả cần), GIẬT (nút giật góc phải), B.QUẢN (đè lên vùng màu xanh lá của nút Bảo quản), SỬA (nút sửa cần)."
+                      text = "Vòng tím B.QUẢN giờ trong suốt ở giữa để soi đúng màu xanh lá nút Bảo quản. Đặt lòng vòng tròn đè lên phần nền xanh lá của nút Bảo quản."
                       textSize = 13f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 16, 0, 24)
@@ -1090,14 +1093,14 @@ jobs:
                   }
 
                   val btnAccess = Button(this).apply {
-                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v9.5.1)"
+                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v9.5.2)"
                       setOnClickListener {
                           startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                       }
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "3. Khởi động Bảng điều khiển v9.5.1"
+                      text = "3. Khởi động Bảng điều khiển v9.5.2"
                       setOnClickListener {
                           if (!Settings.canDrawOverlays(this@MainActivity)) {
                               Toast.makeText(this@MainActivity, "Hãy cấp quyền ở Bước 1 trước!", Toast.LENGTH_SHORT).show()
@@ -1139,8 +1142,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v9.5.1 Pro
+      - name: Upload APK v9.5.2 Pro
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v9.5.1-PRO
+          name: PlayTogether-FishBot-v9.5.2-PRO
           path: app/build/outputs/apk/debug/app-debug.apk
