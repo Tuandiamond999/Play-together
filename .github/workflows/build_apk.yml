@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v10.1 Pro (Android 14 Fix + Dual-Thread OCR + VLM)
+name: Build Play Together Fishing Bot v10.2 Pro (YOLO Mark AI + Clean OCR + VLM)
 
 on:
   push:
@@ -13,20 +13,28 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Copy best.onnx to assets as fish_ai.onnx (optional)
+      - name: Copy ONNX models to assets (mark_ai.onnx & fish_ai.onnx)
         run: |
+          mkdir -p app/src/main/assets
+          if [ -f "mark_ai.onnx" ]; then
+            cp mark_ai.onnx app/src/main/assets/mark_ai.onnx
+            ls -lh app/src/main/assets/mark_ai.onnx
+          elif [ -f "app/src/main/assets/mark_ai.onnx" ]; then
+            ls -lh app/src/main/assets/mark_ai.onnx
+          else
+            echo "WARNING: Chưa có mark_ai.onnx -> Bot sẽ dùng bộ lọc Hình dáng khối dự phòng!"
+          fi
+
           if [ -f "best.onnx" ]; then
-            mkdir -p app/src/main/assets
             cp best.onnx app/src/main/assets/fish_ai.onnx
             ls -lh app/src/main/assets/fish_ai.onnx
           elif [ -f "fish_ai.onnx" ]; then
-            mkdir -p app/src/main/assets
             cp fish_ai.onnx app/src/main/assets/fish_ai.onnx
             ls -lh app/src/main/assets/fish_ai.onnx
           elif [ -f "app/src/main/assets/fish_ai.onnx" ]; then
             ls -lh app/src/main/assets/fish_ai.onnx
           else
-            echo "WARNING: Không thấy file .onnx -> Bỏ qua, vẫn build APK bình thường!"
+            echo "INFO: Không có fish_ai.onnx -> Bỏ qua lọc bóng cá."
           fi
 
       - name: Set up JDK 17
@@ -40,7 +48,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v10.1 Pro
+      - name: Generate Android Project v10.2 Pro
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -61,7 +69,7 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = "PlayTogetherBotV101"
+          rootProject.name = "PlayTogetherBotV102"
           include ':app'
           EOF
 
@@ -92,8 +100,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 101
-                  versionName "10.1-PRO"
+                  versionCode 102
+                  versionName "10.2-PRO"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -129,8 +137,8 @@ jobs:
 
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
-              <string name="app_name">FishBot v10.1</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v10.1</string>
+              <string name="app_name">FishBot v10.2</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v10.2 AI</string>
           </resources>
           EOF
 
@@ -186,6 +194,80 @@ jobs:
                   </service>
               </application>
           </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/fishing/bot/MarkYoloDetector.kt
+          package com.fishing.bot
+
+          import ai.onnxruntime.OnnxTensor
+          import ai.onnxruntime.OrtEnvironment
+          import ai.onnxruntime.OrtSession
+          import android.content.Context
+          import android.graphics.Bitmap
+          import java.nio.FloatBuffer
+
+          class MarkYoloDetector(context: Context) {
+              private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
+              private val session: OrtSession
+              private val inputName: String
+              private val inputSize = 320
+
+              init {
+                  val modelBytes = context.assets.open("mark_ai.onnx").use { it.readBytes() }
+                  val opts = OrtSession.SessionOptions()
+                  opts.setIntraOpNumThreads(2)
+                  session = env.createSession(modelBytes, opts)
+                  inputName = session.inputNames.iterator().next()
+              }
+
+              // Trả về độ tin cậy cao nhất (0..100%) của dấu ! có dáng dọc trong ô đỏ
+              fun detectMarkConfidencePct(roiBitmap: Bitmap): Int {
+                  val resized = Bitmap.createScaledBitmap(roiBitmap, inputSize, inputSize, true)
+                  val pixels = IntArray(inputSize * inputSize)
+                  resized.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
+                  resized.recycle()
+
+                  val area = inputSize * inputSize
+                  val floatBuffer = FloatBuffer.allocate(3 * area)
+                  for (i in 0 until area) {
+                      val p = pixels[i]
+                      floatBuffer.put(i, ((p shr 16) and 0xFF) / 255.0f)
+                      floatBuffer.put(i + area, ((p shr 8) and 0xFF) / 255.0f)
+                      floatBuffer.put(i + 2 * area, (p and 0xFF) / 255.0f)
+                  }
+                  floatBuffer.rewind()
+
+                  val shape = longArrayOf(1, 3, inputSize.toLong(), inputSize.toLong())
+                  var bestConf = 0f
+
+                  OnnxTensor.createTensor(env, floatBuffer, shape).use { tensor ->
+                      session.run(mapOf(inputName to tensor)).use { output ->
+                          @Suppress("UNCHECKED_CAST")
+                          val raw = output[0].value as Array<Array<FloatArray>>
+                          val channels = raw[0]
+                          val numBoxes = channels[0].size
+                          if (channels.size > 4) {
+                              for (i in 0 until numBoxes) {
+                                  val score = channels[4][i]
+                                  if (score > bestConf) {
+                                      val w = channels[2][i]
+                                      val h = channels[3][i]
+                                      // Lọc thêm tỷ lệ dáng đứng của dấu ! để loại tuyệt đối sóng ngang
+                                      if (h > w * 1.35f) {
+                                          bestConf = score
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  }
+                  return (bestConf * 100f).toInt().coerceIn(0, 100)
+              }
+
+              fun close() {
+                  session.close()
+              }
+          }
           EOF
 
           cat << 'EOF' > app/src/main/java/com/fishing/bot/YoloDetector.kt
@@ -264,7 +346,6 @@ jobs:
 
               fun close() {
                   session.close()
-                  env.close()
               }
           }
           EOF
@@ -273,6 +354,7 @@ jobs:
           package com.fishing.bot
 
           import android.graphics.Bitmap
+          import android.graphics.Rect
           import com.google.android.gms.tasks.Tasks
           import com.google.mlkit.vision.common.InputImage
           import com.google.mlkit.vision.text.TextRecognition
@@ -298,7 +380,8 @@ jobs:
                       .trim()
               }
 
-              fun scan(bmp: Bitmap): List<OcrItem> {
+              // Bỏ qua hoàn toàn vùng chứa bảng điều khiển của chính app để không bao giờ tự đọc nhầm
+              fun scan(bmp: Bitmap, excludeRect: Rect? = null): List<OcrItem> {
                   return try {
                       val image = InputImage.fromBitmap(bmp, 0)
                       val result = Tasks.await(recognizer.process(image), 2, TimeUnit.SECONDS)
@@ -306,9 +389,14 @@ jobs:
                       for (block in result.textBlocks) {
                           for (line in block.lines) {
                               val box = line.boundingBox ?: continue
+                              val cx = box.exactCenterX()
+                              val cy = box.exactCenterY()
+                              if (excludeRect != null && excludeRect.contains(cx.toInt(), cy.toInt())) {
+                                  continue
+                              }
                               val norm = normalizeText(line.text)
                               if (norm.isNotEmpty()) {
-                                  items.add(OcrItem(line.text, norm, box.exactCenterX(), box.exactCenterY()))
+                                  items.add(OcrItem(line.text, norm, cx, cy))
                               }
                           }
                       }
@@ -323,7 +411,7 @@ jobs:
                       it.cy > screenH * 0.55f && (
                           it.norm.contains("bao quan") ||
                           it.norm.contains("baoquan") ||
-                          it.norm.contains("quan") && it.norm.length <= 12 ||
+                          (it.norm.contains("quan") && it.norm.length <= 12) ||
                           it.norm == "store" ||
                           it.norm == "keep"
                       )
@@ -549,6 +637,7 @@ jobs:
           import android.graphics.Bitmap
           import android.graphics.Color
           import android.graphics.PixelFormat
+          import android.graphics.Rect
           import android.graphics.drawable.GradientDrawable
           import android.hardware.display.DisplayManager
           import android.hardware.display.VirtualDisplay
@@ -602,7 +691,8 @@ jobs:
               private var mediaProjection: MediaProjection? = null
               private var virtualDisplay: VirtualDisplay? = null
               private var imageReader: ImageReader? = null
-              private var detector: YoloDetector? = null
+              private var markDetector: MarkYoloDetector? = null
+              private var fishDetector: YoloDetector? = null
               private var ocrHelper: OcrHelper? = null
               private var vlmAgent: GeminiVisionAgent? = null
 
@@ -621,9 +711,9 @@ jobs:
               @Volatile private var isRunning = false
               @Volatile private var filterMode = 0
               @Volatile private var autoRepair = true
-              @Volatile private var spikeThreshold = 18
+              // Nếu có mark_ai.onnx: ngưỡng độ tin cậy AI (%) — mặc định 50%
+              @Volatile private var aiThresholdPct = 50
 
-              // Dữ liệu chia sẻ từ luồng OCR nền
               @Volatile private var ocrMenuVisible = false
               @Volatile private var ocrEscaped = false
               @Volatile private var ocrLastTag = "-"
@@ -637,11 +727,27 @@ jobs:
                   override fun run() {
                       currentFps = frameCounter.getAndSet(0)
                       if (::diagText.isInitialized) {
-                          val stateTag = if (!projectionAlive) "MẤT CHỤP!" else "FPS:$currentFps | OCR:$ocrLastTag"
+                          val aiMode = if (markDetector != null) "YOLO!" else "SHAPE"
+                          val stateTag = if (!projectionAlive) "MẤT CHỤP!" else "FPS:$currentFps | $aiMode | $ocrLastTag"
                           diagText.setTextColor(if (!projectionAlive) Color.RED else Color.parseColor("#1565C0"))
                           diagText.text = stateTag
                       }
                       mainHandler.postDelayed(this, 1000L)
+                  }
+              }
+
+              // Luôn cập nhật ô xem trước ROI ngay cả khi đang dừng hoặc quăng cần
+              private val previewRunnable = object : Runnable {
+                  override fun run() {
+                      val bmp = getLatestFrameCopy()
+                      if (bmp != null) {
+                          val roi = cropRoi(bmp)
+                          bmp.recycle()
+                          if (roi != null) {
+                              previewImg.setImageBitmap(roi)
+                          }
+                      }
+                      mainHandler.postDelayed(this, 220L)
                   }
               }
 
@@ -661,23 +767,22 @@ jobs:
                       val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                       mediaProjection = mpm.getMediaProjection(resultCode, data)
 
-                      // BẮT BUỘC trên Android 14 / HyperOS: Đăng ký Callback trước khi tạo VirtualDisplay
                       mediaProjection?.registerCallback(object : MediaProjection.Callback() {
                           override fun onStop() {
                               projectionAlive = false
-                              updateStatus("LỖI: Hệ thống đã ngắt chụp màn hình!", Color.RED)
+                              updateStatus("LỖI: Hệ thống ngắt chụp màn hình!", Color.RED)
                           }
                       }, captureHandler)
 
                       initOrResizeDisplay()
                       setupOverlays()
                       mainHandler.postDelayed(fpsRunnable, 1000L)
+                      mainHandler.postDelayed(previewRunnable, 350L)
 
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
-                          try {
-                              detector = YoloDetector(this)
-                          } catch (_: Exception) {}
+                          try { markDetector = MarkYoloDetector(this) } catch (_: Exception) {}
+                          try { fishDetector = YoloDetector(this) } catch (_: Exception) {}
                           checkAccessStatus(apiKey.isNotEmpty())
                       }
                   }
@@ -688,8 +793,9 @@ jobs:
                   if (AutoTapService.instance == null) {
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
-                      val aiTag = if (hasVlm) "OCR+VLM" else "OCR OK"
-                      updateStatus("v10.1 sẵn sàng | $aiTag", Color.BLACK)
+                      val markTag = if (markDetector != null) "YOLO!" else "SHAPE"
+                      val vlmTag = if (hasVlm) "+VLM" else ""
+                      updateStatus("v10.2 sẵn sàng | $markTag$vlmTag", Color.BLACK)
                   }
               }
 
@@ -698,7 +804,6 @@ jobs:
                   mainHandler.postDelayed({ initOrResizeDisplay() }, 250L)
               }
 
-              // Chuẩn Android 14+: Chỉ tạo VirtualDisplay 1 lần, xoay màn hình thì gọi resize() + setSurface()
               private fun initOrResizeDisplay() {
                   val metrics = DisplayMetrics()
                   @Suppress("DEPRECATION")
@@ -751,7 +856,7 @@ jobs:
 
                   if (virtualDisplay == null) {
                       virtualDisplay = mediaProjection?.createVirtualDisplay(
-                          "FishBotV101",
+                          "FishBotV102",
                           screenW, screenH, densityDpi,
                           DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                           newReader.surface, null, captureHandler
@@ -772,18 +877,29 @@ jobs:
                   }
               }
 
+              private fun getPanelExcludeRect(): Rect {
+                  val loc = IntArray(2)
+                  panelView.getLocationOnScreen(loc)
+                  return Rect(
+                      (loc[0] - 12).coerceAtLeast(0),
+                      (loc[1] - 12).coerceAtLeast(0),
+                      loc[0] + panelView.width + 12,
+                      loc[1] + panelView.height + 12
+                  )
+              }
+
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v101"
+                  val channelId = "fish_bot_v102"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v10.1 Pro", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v10.2 Pro", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v10.1 Pro")
-                      .setContentText("Android 14+ Capture Fix + Dual-Thread OCR + VLM")
+                      .setContentTitle("FishBot v10.2 Pro")
+                      .setContentText("YOLO bắt dấu ! + OCR loại trừ bảng + Gemini VLM")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(101, notif)
+                  startForeground(102, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int): WindowManager.LayoutParams {
@@ -833,7 +949,7 @@ jobs:
                   }
 
                   diagText = TextView(this).apply {
-                      text = "FPS:0 | OCR:-"
+                      text = "FPS:0 | -"
                       setTextColor(Color.parseColor("#1565C0"))
                       textSize = 10f
                       maxLines = 1
@@ -864,12 +980,12 @@ jobs:
                       setPadding(0, dp(2), 0, dp(2))
                       layoutParams = LinearLayout.LayoutParams(dp(34), dp(28))
                       setOnClickListener {
-                          spikeThreshold = (spikeThreshold - 3).coerceAtLeast(3)
-                          threshText.text = "Ng: $spikeThreshold"
+                          aiThresholdPct = (aiThresholdPct - 5).coerceAtLeast(25)
+                          threshText.text = "Ng: $aiThresholdPct%"
                       }
                   }
                   threshText = TextView(this).apply {
-                      text = "Ng: $spikeThreshold"
+                      text = "Ng: $aiThresholdPct%"
                       setTextColor(Color.BLACK)
                       textSize = 11f
                       gravity = Gravity.CENTER
@@ -882,8 +998,8 @@ jobs:
                       setPadding(0, dp(2), 0, dp(2))
                       layoutParams = LinearLayout.LayoutParams(dp(34), dp(28))
                       setOnClickListener {
-                          spikeThreshold = (spikeThreshold + 3).coerceAtMost(120)
-                          threshText.text = "Ng: $spikeThreshold"
+                          aiThresholdPct = (aiThresholdPct + 5).coerceAtMost(95)
+                          threshText.text = "Ng: $aiThresholdPct%"
                       }
                   }
                   threshRow.addView(btnMinus)
@@ -917,10 +1033,10 @@ jobs:
                       }
                   }
 
-                  repairBtn = compactBtn("SỬA: BẬT").apply {
+                  repairBtn = compactBtn("🔧: BẬT").apply {
                       setOnClickListener {
                           autoRepair = !autoRepair
-                          text = if (autoRepair) "SỬA: BẬT" else "SỬA: TẮT"
+                          text = if (autoRepair) "🔧: BẬT" else "🔧: TẮT"
                           repairDot.visibility = if (autoRepair) View.VISIBLE else View.GONE
                       }
                   }
@@ -938,7 +1054,7 @@ jobs:
                   panelView.addView(repairBtn)
                   panelView.addView(closeBtn)
 
-                  val panelParams = createOverlayParams(dp(156), WindowManager.LayoutParams.WRAP_CONTENT, dp(8), dp(8))
+                  val panelParams = createOverlayParams(dp(160), WindowManager.LayoutParams.WRAP_CONTENT, dp(8), dp(8))
                   makeDraggable(panelView, panelParams)
                   windowManager.addView(panelView, panelParams)
 
@@ -953,7 +1069,7 @@ jobs:
                           setStroke(5, Color.RED)
                       }
                   }
-                  roiParams = createOverlayParams(150, 150, screenW / 2 - 75, screenH / 3)
+                  roiParams = createOverlayParams(170, 170, screenW / 2 - 85, screenH / 3)
                   makeDraggable(roiBox, roiParams)
                   windowManager.addView(roiBox, roiParams)
 
@@ -967,7 +1083,8 @@ jobs:
                   makeDraggable(reelDot, reelParams)
                   windowManager.addView(reelDot, reelParams)
 
-                  repairDot = createDot("SỬA", Color.parseColor("#CCFB8C00"))
+                  // Đổi chữ SỬA thành biểu tượng 🔧 để OCR không bao giờ đọc nhầm
+                  repairDot = createDot("🔧", Color.parseColor("#CCFB8C00"))
                   repairParams = createOverlayParams(100, 100, (screenW * 0.65f).toInt(), (screenH * 0.45f).toInt())
                   makeDraggable(repairDot, repairParams)
                   windowManager.addView(repairDot, repairParams)
@@ -977,7 +1094,7 @@ jobs:
                   text = label
                   gravity = Gravity.CENTER
                   setTextColor(Color.WHITE)
-                  textSize = 10f
+                  textSize = 12f
                   background = GradientDrawable().apply {
                       shape = GradientDrawable.OVAL
                       setColor(color)
@@ -1049,6 +1166,61 @@ jobs:
                   }
               }
 
+              // Bộ lọc hình dáng khối đứng (dự phòng khi chưa có mark_ai.onnx)
+              private fun detectVerticalMarkFallback(
+                  roi: Bitmap,
+                  bgR: FloatArray,
+                  bgG: FloatArray,
+                  bgB: FloatArray
+              ): Int {
+                  val rw = roi.width
+                  val rh = roi.height
+                  val pixels = IntArray(rw * rh)
+                  roi.getPixels(pixels, 0, rw, 0, 0, rw, rh)
+
+                  var whiteCount = 0
+                  var deltaCount = 0
+                  var minX = rw; var maxX = 0
+                  var minY = rh; var maxY = 0
+
+                  for (y in 0 until rh) {
+                      val rowOff = y * rw
+                      for (x in 0 until rw) {
+                          val i = rowOff + x
+                          val p = pixels[i]
+                          val r = (p shr 16) and 0xFF
+                          val g = (p shr 8) and 0xFF
+                          val b = p and 0xFF
+                          if (r > 225 && g > 225 && b > 225) whiteCount++
+
+                          val dC = abs(r - bgR[i]) + abs(g - bgG[i]) + abs(b - bgB[i])
+                          if (dC > 100f) {
+                              deltaCount++
+                              if (x < minX) minX = x
+                              if (x > maxX) maxX = x
+                              if (y < minY) minY = y
+                              if (y > maxY) maxY = y
+                          } else {
+                              val alpha = if (r + g + b < bgR[i] + bgG[i] + bgB[i] - 25f) 0.30f else 0.03f
+                              bgR[i] = bgR[i] * (1f - alpha) + r * alpha
+                              bgG[i] = bgG[i] * (1f - alpha) + g * alpha
+                              bgB[i] = bgB[i] * (1f - alpha) + b * alpha
+                          }
+                      }
+                  }
+
+                  val totalPx = pixels.size.coerceAtLeast(1)
+                  if ((whiteCount * 100) / totalPx >= 12) return 0
+                  if ((deltaCount * 100) / totalPx >= 35) return 0
+                  if (deltaCount < 80) return 0
+
+                  val bw = (maxX - minX + 1).coerceAtLeast(1)
+                  val bh = (maxY - minY + 1).coerceAtLeast(1)
+                  // Sóng nước nằm ngang (bw >= bh) sẽ bị loại hoàn toàn; dấu ! phải cao hơn rộng
+                  if (bh < bw * 1.8f || bh < 22) return 0
+                  return ((deltaCount * 100) / 450).coerceIn(0, 100)
+              }
+
               private fun tapPoint(x: Float, y: Float) {
                   val svc = AutoTapService.instance
                   if (svc == null) {
@@ -1067,14 +1239,14 @@ jobs:
               private fun triggerAsyncOcrCheck() {
                   ocrExecutor.execute {
                       val bmp = getLatestFrameCopy() ?: return@execute
-                      val items = ocrHelper?.scan(bmp) ?: emptyList()
+                      val items = ocrHelper?.scan(bmp, getPanelExcludeRect()) ?: emptyList()
                       bmp.recycle()
                       ocrEscaped = ocrHelper?.isFishEscapedText(items) == true
                       ocrMenuVisible = ocrHelper?.isTopRightMenuVisible(items, screenW, screenH) == true
                       ocrLastTag = when {
                           ocrEscaped -> "Sổng"
                           ocrMenuVisible -> "Menu"
-                          else -> "Đang câu"
+                          else -> "Câu"
                       }
                   }
               }
@@ -1088,8 +1260,8 @@ jobs:
                       var bgB: FloatArray? = null
                       var lastAiCheck = 0L
                       var lastOcrTrigger = 0L
-                      var lastPreviewUpdate = 0L
                       var smallShadowStrikes = 0
+                      var markConfirmHits = 0
                       var failedCastCount = 0
                       var vlmAttempts = 0
 
@@ -1104,7 +1276,7 @@ jobs:
 
                                       val checkBmp = getLatestFrameCopy()
                                       if (checkBmp != null) {
-                                          val items = ocrHelper?.scan(checkBmp) ?: emptyList()
+                                          val items = ocrHelper?.scan(checkBmp, getPanelExcludeRect()) ?: emptyList()
                                           val keepItem = ocrHelper?.findKeepButton(items, screenH)
                                           val repairItem = ocrHelper?.findRepairOrConfirm(items)
                                           val menuStillUp = ocrHelper?.isTopRightMenuVisible(items, screenW, screenH) == true
@@ -1148,6 +1320,7 @@ jobs:
                                       }
 
                                       bgR = null
+                                      markConfirmHits = 0
                                       ocrMenuVisible = false
                                       ocrEscaped = false
                                       smallShadowStrikes = 0
@@ -1163,7 +1336,6 @@ jobs:
                                           continue
                                       }
 
-                                      // Đọc kết quả từ luồng OCR nền (không làm chậm luồng bắt !)
                                       if (now - stateStartTime > 2600L && (ocrEscaped || ocrMenuVisible)) {
                                           updateStatus("Cần đã thu lên -> Quăng lại!")
                                           Thread.sleep(450)
@@ -1179,66 +1351,38 @@ jobs:
                                       if (bmp != null) {
                                           val roi = cropRoi(bmp)
                                           if (roi != null) {
-                                              val rw = roi.width
-                                              val rh = roi.height
-                                              val pixels = IntArray(rw * rh)
-                                              roi.getPixels(pixels, 0, rw, 0, 0, rw, rh)
-
-                                              if (bgR == null || bgR!!.size != pixels.size) {
-                                                  bgR = FloatArray(pixels.size) { ((pixels[it] shr 16) and 0xFF).toFloat() }
-                                                  bgG = FloatArray(pixels.size) { ((pixels[it] shr 8) and 0xFF).toFloat() }
-                                                  bgB = FloatArray(pixels.size) { (pixels[it] and 0xFF).toFloat() }
-                                              }
-
-                                              var whiteCount = 0
-                                              var deltaCount = 0
-
-                                              for (i in pixels.indices) {
-                                                  val p = pixels[i]
-                                                  val r = (p shr 16) and 0xFF
-                                                  val g = (p shr 8) and 0xFF
-                                                  val b = p and 0xFF
-
-                                                  if (r > 225 && g > 225 && b > 225) {
-                                                      whiteCount++
+                                              val confPct = if (markDetector != null) {
+                                                  markDetector!!.detectMarkConfidencePct(roi)
+                                              } else {
+                                                  val size = roi.width * roi.height
+                                                  if (bgR == null || bgR!!.size != size) {
+                                                      val initPx = IntArray(size)
+                                                      roi.getPixels(initPx, 0, roi.width, 0, 0, roi.width, roi.height)
+                                                      bgR = FloatArray(size) { ((initPx[it] shr 16) and 0xFF).toFloat() }
+                                                      bgG = FloatArray(size) { ((initPx[it] shr 8) and 0xFF).toFloat() }
+                                                      bgB = FloatArray(size) { (initPx[it] and 0xFF).toFloat() }
                                                   }
-
-                                                  val dC = abs(r - bgR!![i]) + abs(g - bgG!![i]) + abs(b - bgB!![i])
-                                                  if (dC > 65f) {
-                                                      deltaCount++
-                                                  } else {
-                                                      val alpha = if (r + g + b < bgR!![i] + bgG!![i] + bgB!![i] - 25f) 0.30f else 0.03f
-                                                      bgR!![i] = bgR!![i] * (1f - alpha) + r * alpha
-                                                      bgG!![i] = bgG!![i] * (1f - alpha) + g * alpha
-                                                      bgB!![i] = bgB!![i] * (1f - alpha) + b * alpha
-                                                  }
-                                              }
-
-                                              if (now - lastPreviewUpdate > 180L) {
-                                                  lastPreviewUpdate = now
-                                                  val previewCopy = roi.copy(Bitmap.Config.ARGB_8888, false)
-                                                  mainHandler.post { previewImg.setImageBitmap(previewCopy) }
+                                                  detectVerticalMarkFallback(roi, bgR!!, bgG!!, bgB!!)
                                               }
                                               roi.recycle()
 
-                                              val totalPx = pixels.size.coerceAtLeast(1)
-                                              val whitePct = (whiteCount * 100) / totalPx
-                                              val changedPct = (deltaCount * 100) / totalPx
+                                              // Yêu cầu khớp 2 khung hình liên tiếp để chống nhiễu tức thời
+                                              if (confPct >= aiThresholdPct) {
+                                                  markConfirmHits++
+                                              } else {
+                                                  markConfirmHits = 0
+                                              }
 
-                                              val isBubblePopup = whitePct >= 12
-                                              val isFlashOrOverlay = changedPct >= 45
-                                              val score = if (isBubblePopup || isFlashOrOverlay) 0 else (deltaCount / 6)
-
-                                              if (score >= spikeThreshold) {
+                                              if (markConfirmHits >= 2) {
                                                   bmp.recycle()
-                                                  updateStatus("THẤY ! (S=$score) -> GIẬT!")
+                                                  updateStatus("THẤY ! (AI=$confPct%) -> GIẬT!")
                                                   state = BotState.REELING
                                                   continue
                                               }
 
-                                              if (filterMode > 0 && detector != null && now - lastAiCheck > 1200L) {
+                                              if (filterMode > 0 && fishDetector != null && now - lastAiCheck > 1200L) {
                                                   lastAiCheck = now
-                                                  val fish = detector?.detectBestFish(bmp, 0.30f)
+                                                  val fish = fishDetector?.detectBestFish(bmp, 0.30f)
                                                   if (fish != null) {
                                                       val minSize = if (filterMode == 1) 45f else 75f
                                                       if (fish.sizePx < minSize) {
@@ -1253,26 +1397,22 @@ jobs:
                                                           }
                                                       } else {
                                                           smallShadowStrikes = 0
-                                                          updateStatus("Bóng đạt | S=$score/$spikeThreshold")
+                                                          updateStatus("Bóng đạt | AI:$confPct%/$aiThresholdPct%")
                                                       }
                                                   } else {
-                                                      updateStatus(if (isBubblePopup) "Bỏ qua bong bóng!" else "Rình ! | S=$score/$spikeThreshold")
+                                                      updateStatus("Rình ! | AI:$confPct%/$aiThresholdPct%")
                                                   }
                                               } else if (filterMode == 0) {
-                                                  updateStatus(when {
-                                                      isBubblePopup -> "Bỏ qua bong bóng!"
-                                                      isFlashOrOverlay -> "Bỏ qua lóe sáng!"
-                                                      else -> "Rình ! | S=$score/$spikeThreshold"
-                                                  })
+                                                  updateStatus("Rình ! | AI:$confPct%/$aiThresholdPct%")
                                               }
                                           }
                                           bmp.recycle()
                                       }
-                                      Thread.sleep(25)
+                                      Thread.sleep(20)
                                   }
 
                                   BotState.REELING -> {
-                                      Thread.sleep(Random.nextLong(80L, 190L))
+                                      Thread.sleep(Random.nextLong(60L, 140L))
                                       tapDotCenter(reelDot)
                                       Thread.sleep(Random.nextLong(2100L, 2500L))
                                       state = BotState.COLLECTING
@@ -1285,7 +1425,7 @@ jobs:
                                       while (isRunning && System.currentTimeMillis() - waitStart < 4800L) {
                                           val bmp = getLatestFrameCopy()
                                           if (bmp != null) {
-                                              val items = ocrHelper?.scan(bmp) ?: emptyList()
+                                              val items = ocrHelper?.scan(bmp, getPanelExcludeRect()) ?: emptyList()
                                               bmp.recycle()
                                               val keepItem = ocrHelper?.findKeepButton(items, screenH)
                                               val escaped = ocrHelper?.isFishEscapedText(items) == true
@@ -1312,7 +1452,7 @@ jobs:
                                           Thread.sleep(Random.nextLong(1200L, 1500L))
                                           val bmp2 = getLatestFrameCopy()
                                           if (bmp2 != null) {
-                                              val items2 = ocrHelper?.scan(bmp2) ?: emptyList()
+                                              val items2 = ocrHelper?.scan(bmp2, getPanelExcludeRect()) ?: emptyList()
                                               bmp2.recycle()
                                               val keep2 = ocrHelper?.findKeepButton(items2, screenH)
                                               val confirm2 = ocrHelper?.findRepairOrConfirm(items2)
@@ -1340,7 +1480,7 @@ jobs:
                                       Thread.sleep(Random.nextLong(900L, 1200L))
                                       val bmp = getLatestFrameCopy()
                                       if (bmp != null) {
-                                          val items = ocrHelper?.scan(bmp) ?: emptyList()
+                                          val items = ocrHelper?.scan(bmp, getPanelExcludeRect()) ?: emptyList()
                                           bmp.recycle()
                                           val confirm = ocrHelper?.findRepairOrConfirm(items)
                                           if (confirm != null) {
@@ -1365,7 +1505,6 @@ jobs:
                                           break
                                       }
                                       updateStatus("Gọi Gemini AI xử lý kẹt ($vlmAttempts/3)...", Color.parseColor("#1565C0"))
-                                      // Ẩn overlay 120ms để chụp ảnh game sạch gửi AI
                                       setOverlaysVisible(false)
                                       Thread.sleep(140)
                                       val bmp = getLatestFrameCopy()
@@ -1415,6 +1554,7 @@ jobs:
               override fun onDestroy() {
                   isRunning = false
                   mainHandler.removeCallbacks(fpsRunnable)
+                  mainHandler.removeCallbacks(previewRunnable)
                   super.onDestroy()
                   if (::panelView.isInitialized) windowManager.removeView(panelView)
                   if (::roiBox.isInitialized) windowManager.removeView(roiBox)
@@ -1431,7 +1571,8 @@ jobs:
                   captureThread.quitSafely()
                   botExecutor.shutdownNow()
                   ocrExecutor.shutdownNow()
-                  detector?.close()
+                  markDetector?.close()
+                  fishDetector?.close()
                   ocrHelper?.close()
               }
           }
@@ -1471,13 +1612,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v10.1 Pro"
+                      text = "FishBot v10.2 Pro (YOLO!)"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Sửa triệt để chụp màn hình Android 14/HyperOS (có hiện FPS)\n• Bỏ chấm tím B.QUẢN -> OCR đọc thẳng chữ Bảo quản\n• Tách 2 luồng độc lập: bắt dấu ! mọi màu + OCR trạng thái\n• Dán Gemini API Key (tùy chọn) để tự giải Captcha/popup khi ngủ."
+                      text = "• AI YOLO (mark_ai.onnx) bắt đúng hình dáng dấu ! mọi màu, bỏ qua sóng nước & bong bóng\n• OCR loại trừ bảng điều khiển -> hết tự đọc nhầm chữ SỬA\n• Ô xem trước luôn hiện hình trực tiếp\n• Dán Gemini API Key (tùy chọn) để tự xử lý Captcha/popup khi ngủ."
                       textSize = 12.5f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 12, 0, 20)
@@ -1509,14 +1650,14 @@ jobs:
                   }
 
                   val btnAccess = Button(this).apply {
-                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v10.1)"
+                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v10.2)"
                       setOnClickListener {
                           startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                       }
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "3. Khởi động Bảng điều khiển v10.1"
+                      text = "3. Khởi động Bảng điều khiển v10.2"
                       setOnClickListener {
                           prefs.edit().putString("gemini_api_key", apiInput.text.toString().trim()).apply()
                           if (!Settings.canDrawOverlays(this@MainActivity)) {
@@ -1561,8 +1702,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v10.1 Pro
+      - name: Upload APK v10.2 Pro
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v10.1-PRO
+          name: PlayTogether-FishBot-v10.2-PRO
           path: app/build/outputs/apk/debug/app-debug.apk
