@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v10.0 AI (OCR + RGB Delta + Gemini VLM)
+name: Build Play Together Fishing Bot v10.1 Pro (Android 14 Fix + Dual-Thread OCR + VLM)
 
 on:
   push:
@@ -40,7 +40,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v10.0 AI
+      - name: Generate Android Project v10.1 Pro
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -61,7 +61,7 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = "PlayTogetherBotV100"
+          rootProject.name = "PlayTogetherBotV101"
           include ':app'
           EOF
 
@@ -92,8 +92,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 100
-                  versionName "10.0-AI"
+                  versionCode 101
+                  versionName "10.1-PRO"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -129,8 +129,8 @@ jobs:
 
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
-              <string name="app_name">FishBot v10.0 AI</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v10.0 AI</string>
+              <string name="app_name">FishBot v10.1</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v10.1</string>
           </resources>
           EOF
 
@@ -313,7 +313,7 @@ jobs:
                           }
                       }
                       items
-                  } catch (e: Exception) {
+                  } catch (_: Exception) {
                       emptyList()
                   }
               }
@@ -323,6 +323,7 @@ jobs:
                       it.cy > screenH * 0.55f && (
                           it.norm.contains("bao quan") ||
                           it.norm.contains("baoquan") ||
+                          it.norm.contains("quan") && it.norm.length <= 12 ||
                           it.norm == "store" ||
                           it.norm == "keep"
                       )
@@ -343,7 +344,7 @@ jobs:
 
               fun isTopRightMenuVisible(items: List<OcrItem>, screenW: Int, screenH: Int): Boolean {
                   return items.any {
-                      it.cx > screenW * 0.55f && it.cy < screenH * 0.45f && (
+                      it.cx > screenW * 0.50f && it.cy < screenH * 0.45f && (
                           it.norm.contains("cua hang") ||
                           it.norm.contains("ban do") ||
                           it.norm.contains("su kien") ||
@@ -556,6 +557,7 @@ jobs:
           import android.media.projection.MediaProjectionManager
           import android.os.Build
           import android.os.Handler
+          import android.os.HandlerThread
           import android.os.IBinder
           import android.os.Looper
           import android.util.DisplayMetrics
@@ -569,6 +571,7 @@ jobs:
           import android.widget.TextView
           import androidx.core.app.NotificationCompat
           import java.util.concurrent.Executors
+          import java.util.concurrent.atomic.AtomicInteger
           import kotlin.math.abs
           import kotlin.random.Random
 
@@ -579,6 +582,7 @@ jobs:
               private lateinit var windowManager: WindowManager
               private lateinit var panelView: LinearLayout
               private lateinit var statusText: TextView
+              private lateinit var diagText: TextView
               private lateinit var threshText: TextView
               private lateinit var previewImg: ImageView
               private lateinit var toggleBtn: Button
@@ -588,13 +592,11 @@ jobs:
               private lateinit var roiBox: TextView
               private lateinit var castDot: TextView
               private lateinit var reelDot: TextView
-              private lateinit var storeDot: TextView
               private lateinit var repairDot: TextView
 
               private lateinit var roiParams: WindowManager.LayoutParams
               private lateinit var castParams: WindowManager.LayoutParams
               private lateinit var reelParams: WindowManager.LayoutParams
-              private lateinit var storeParams: WindowManager.LayoutParams
               private lateinit var repairParams: WindowManager.LayoutParams
 
               private var mediaProjection: MediaProjection? = null
@@ -604,18 +606,44 @@ jobs:
               private var ocrHelper: OcrHelper? = null
               private var vlmAgent: GeminiVisionAgent? = null
 
-              private val executor = Executors.newSingleThreadExecutor()
+              private val captureThread = HandlerThread("ScreenCaptureThread").apply { start() }
+              private val captureHandler = Handler(captureThread.looper)
+              private val botExecutor = Executors.newSingleThreadExecutor()
+              private val ocrExecutor = Executors.newSingleThreadExecutor()
               private val mainHandler = Handler(Looper.getMainLooper())
+
+              private val frameLock = Any()
+              private var latestFrame: Bitmap? = null
+              private val frameCounter = AtomicInteger(0)
+              @Volatile private var currentFps = 0
+              @Volatile private var projectionAlive = false
 
               @Volatile private var isRunning = false
               @Volatile private var filterMode = 0
               @Volatile private var autoRepair = true
               @Volatile private var spikeThreshold = 18
 
+              // Dữ liệu chia sẻ từ luồng OCR nền
+              @Volatile private var ocrMenuVisible = false
+              @Volatile private var ocrEscaped = false
+              @Volatile private var ocrLastTag = "-"
+
               private var screenW = 1280
               private var screenH = 720
               private var densityDpi = 320
               private var catchCount = 0
+
+              private val fpsRunnable = object : Runnable {
+                  override fun run() {
+                      currentFps = frameCounter.getAndSet(0)
+                      if (::diagText.isInitialized) {
+                          val stateTag = if (!projectionAlive) "MẤT CHỤP!" else "FPS:$currentFps | OCR:$ocrLastTag"
+                          diagText.setTextColor(if (!projectionAlive) Color.RED else Color.parseColor("#1565C0"))
+                          diagText.text = stateTag
+                      }
+                      mainHandler.postDelayed(this, 1000L)
+                  }
+              }
 
               override fun onBind(intent: Intent?): IBinder? = null
 
@@ -632,9 +660,20 @@ jobs:
                       windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
                       val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                       mediaProjection = mpm.getMediaProjection(resultCode, data)
-                      ensureDisplayMatchesScreen()
+
+                      // BẮT BUỘC trên Android 14 / HyperOS: Đăng ký Callback trước khi tạo VirtualDisplay
+                      mediaProjection?.registerCallback(object : MediaProjection.Callback() {
+                          override fun onStop() {
+                              projectionAlive = false
+                              updateStatus("LỖI: Hệ thống đã ngắt chụp màn hình!", Color.RED)
+                          }
+                      }, captureHandler)
+
+                      initOrResizeDisplay()
                       setupOverlays()
-                      executor.execute {
+                      mainHandler.postDelayed(fpsRunnable, 1000L)
+
+                      botExecutor.execute {
                           ocrHelper = OcrHelper()
                           try {
                               detector = YoloDetector(this)
@@ -650,16 +689,17 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val aiTag = if (hasVlm) "OCR+VLM" else "OCR OK"
-                      updateStatus("v10.0 sẵn sàng | $aiTag", Color.BLACK)
+                      updateStatus("v10.1 sẵn sàng | $aiTag", Color.BLACK)
                   }
               }
 
               override fun onConfigurationChanged(newConfig: Configuration) {
                   super.onConfigurationChanged(newConfig)
-                  ensureDisplayMatchesScreen()
+                  mainHandler.postDelayed({ initOrResizeDisplay() }, 250L)
               }
 
-              private fun ensureDisplayMatchesScreen(): Boolean {
+              // Chuẩn Android 14+: Chỉ tạo VirtualDisplay 1 lần, xoay màn hình thì gọi resize() + setSurface()
+              private fun initOrResizeDisplay() {
                   val metrics = DisplayMetrics()
                   @Suppress("DEPRECATION")
                   windowManager.defaultDisplay.getRealMetrics(metrics)
@@ -667,38 +707,83 @@ jobs:
                   val h = metrics.heightPixels
                   val dpi = metrics.densityDpi
 
-                  if (imageReader != null && w == screenW && h == screenH) {
-                      return false
-                  }
+                  if (virtualDisplay != null && w == screenW && h == screenH) return
+
                   screenW = w
                   screenH = h
                   densityDpi = dpi
 
-                  virtualDisplay?.release()
-                  imageReader?.close()
+                  val newReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 3)
+                  newReader.setOnImageAvailableListener({ reader ->
+                      val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
+                      try {
+                          val plane = image.planes[0]
+                          val buffer = plane.buffer
+                          val pixelStride = plane.pixelStride
+                          val rowStride = plane.rowStride
+                          val rowPadding = rowStride - pixelStride * screenW
+                          val fullBmp = Bitmap.createBitmap(
+                              screenW + rowPadding / pixelStride,
+                              screenH,
+                              Bitmap.Config.ARGB_8888
+                          )
+                          fullBmp.copyPixelsFromBuffer(buffer)
+                          val cropped = if (fullBmp.width > screenW) {
+                              val c = Bitmap.createBitmap(fullBmp, 0, 0, screenW, screenH)
+                              fullBmp.recycle()
+                              c
+                          } else fullBmp
 
-                  imageReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
-                  virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV100",
-                      screenW, screenH, densityDpi,
-                      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                      imageReader?.surface, null, null
-                  )
-                  return true
+                          synchronized(frameLock) {
+                              latestFrame?.recycle()
+                              latestFrame = cropped
+                          }
+                          frameCounter.incrementAndGet()
+                          projectionAlive = true
+                      } catch (_: Exception) {
+                      } finally {
+                          image.close()
+                      }
+                  }, captureHandler)
+
+                  val oldReader = imageReader
+                  imageReader = newReader
+
+                  if (virtualDisplay == null) {
+                      virtualDisplay = mediaProjection?.createVirtualDisplay(
+                          "FishBotV101",
+                          screenW, screenH, densityDpi,
+                          DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                          newReader.surface, null, captureHandler
+                      )
+                      projectionAlive = virtualDisplay != null
+                  } else {
+                      virtualDisplay?.resize(screenW, screenH, densityDpi)
+                      virtualDisplay?.surface = newReader.surface
+                  }
+                  oldReader?.close()
+              }
+
+              private fun getLatestFrameCopy(): Bitmap? {
+                  synchronized(frameLock) {
+                      val f = latestFrame ?: return null
+                      if (f.isRecycled) return null
+                      return f.copy(Bitmap.Config.ARGB_8888, false)
+                  }
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v100"
+                  val channelId = "fish_bot_v101"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v10.0 AI", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v10.1 Pro", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v10.0 AI")
-                      .setContentText("OCR + RGB Delta mọi màu + Gemini VLM")
+                      .setContentTitle("FishBot v10.1 Pro")
+                      .setContentText("Android 14+ Capture Fix + Dual-Thread OCR + VLM")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(100, notif)
+                  startForeground(101, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int): WindowManager.LayoutParams {
@@ -745,6 +830,13 @@ jobs:
                       setTextColor(Color.BLACK)
                       textSize = 11f
                       maxLines = 2
+                  }
+
+                  diagText = TextView(this).apply {
+                      text = "FPS:0 | OCR:-"
+                      setTextColor(Color.parseColor("#1565C0"))
+                      textSize = 10f
+                      maxLines = 1
                   }
 
                   previewImg = ImageView(this).apply {
@@ -808,7 +900,7 @@ jobs:
                           text = if (isRunning) "⏹ DỪNG" else "▶ BẮT ĐẦU"
                           setMarkersTouchable(!isRunning)
                           if (isRunning) {
-                              ensureDisplayMatchesScreen()
+                              initOrResizeDisplay()
                               startBotLoop()
                           }
                       }
@@ -838,6 +930,7 @@ jobs:
                   }
 
                   panelView.addView(statusText)
+                  panelView.addView(diagText)
                   panelView.addView(previewImg)
                   panelView.addView(threshRow)
                   panelView.addView(toggleBtn)
@@ -845,7 +938,7 @@ jobs:
                   panelView.addView(repairBtn)
                   panelView.addView(closeBtn)
 
-                  val panelParams = createOverlayParams(dp(152), WindowManager.LayoutParams.WRAP_CONTENT, dp(8), dp(8))
+                  val panelParams = createOverlayParams(dp(156), WindowManager.LayoutParams.WRAP_CONTENT, dp(8), dp(8))
                   makeDraggable(panelView, panelParams)
                   windowManager.addView(panelView, panelParams)
 
@@ -874,25 +967,8 @@ jobs:
                   makeDraggable(reelDot, reelParams)
                   windowManager.addView(reelDot, reelParams)
 
-                  // Dự phòng nếu OCR chưa đọc được chữ Bảo quản
-                  storeDot = TextView(this).apply {
-                      text = "B.QUẢN"
-                      gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                      setTextColor(Color.parseColor("#D500F9"))
-                      textSize = 9f
-                      setPadding(0, 4, 0, 0)
-                      background = GradientDrawable().apply {
-                          shape = GradientDrawable.OVAL
-                          setColor(Color.TRANSPARENT)
-                          setStroke(5, Color.parseColor("#D500F9"))
-                      }
-                  }
-                  storeParams = createOverlayParams(110, 110, (screenW * 0.72f).toInt(), (screenH * 0.78f).toInt())
-                  makeDraggable(storeDot, storeParams)
-                  windowManager.addView(storeDot, storeParams)
-
                   repairDot = createDot("SỬA", Color.parseColor("#CCFB8C00"))
-                  repairParams = createOverlayParams(100, 100, (screenW * 0.46f).toInt(), (screenH * 0.65f).toInt())
+                  repairParams = createOverlayParams(100, 100, (screenW * 0.65f).toInt(), (screenH * 0.45f).toInt())
                   makeDraggable(repairDot, repairParams)
                   windowManager.addView(repairDot, repairParams)
               }
@@ -917,13 +993,21 @@ jobs:
                   roiParams.flags = flags
                   castParams.flags = flags
                   reelParams.flags = flags
-                  storeParams.flags = flags
                   repairParams.flags = flags
                   windowManager.updateViewLayout(roiBox, roiParams)
                   windowManager.updateViewLayout(castDot, castParams)
                   windowManager.updateViewLayout(reelDot, reelParams)
-                  windowManager.updateViewLayout(storeDot, storeParams)
                   windowManager.updateViewLayout(repairDot, repairParams)
+              }
+
+              private fun setOverlaysVisible(visible: Boolean) {
+                  val vis = if (visible) View.VISIBLE else View.INVISIBLE
+                  mainHandler.post {
+                      roiBox.visibility = vis
+                      castDot.visibility = vis
+                      reelDot.visibility = vis
+                      if (autoRepair) repairDot.visibility = vis
+                  }
               }
 
               private fun makeDraggable(view: View, params: WindowManager.LayoutParams) {
@@ -951,28 +1035,6 @@ jobs:
                   }
               }
 
-              private fun captureScreen(): Bitmap? {
-                  val image = imageReader?.acquireLatestImage() ?: return null
-                  return try {
-                      val plane = image.planes[0]
-                      val buffer = plane.buffer
-                      val pixelStride = plane.pixelStride
-                      val rowStride = plane.rowStride
-                      val rowPadding = rowStride - pixelStride * screenW
-                      val bmp = Bitmap.createBitmap(
-                          screenW + rowPadding / pixelStride,
-                          screenH,
-                          Bitmap.Config.ARGB_8888
-                      )
-                      bmp.copyPixelsFromBuffer(buffer)
-                      bmp
-                  } catch (e: Exception) {
-                      null
-                  } finally {
-                      image.close()
-                  }
-              }
-
               private fun cropRoi(bmp: Bitmap): Bitmap? {
                   val loc = IntArray(2)
                   roiBox.getLocationOnScreen(loc)
@@ -982,38 +1044,9 @@ jobs:
                   val h = (roiBox.height - 20).coerceIn(1, bmp.height - sy)
                   return try {
                       Bitmap.createBitmap(bmp, sx, sy, w, h)
-                  } catch (e: Exception) {
+                  } catch (_: Exception) {
                       null
                   }
-              }
-
-              private fun getBlueStorePercent(bmp: Bitmap): Int {
-                  val loc = IntArray(2)
-                  storeDot.getLocationOnScreen(loc)
-                  val cx = loc[0] + storeDot.width / 2
-                  val cy = loc[1] + storeDot.height / 2 + 6
-                  val radius = 20
-                  val sx = (cx - radius).coerceIn(0, bmp.width - 1)
-                  val sy = (cy - radius).coerceIn(0, bmp.height - 1)
-                  val ex = (cx + radius).coerceIn(sx + 1, bmp.width)
-                  val ey = (cy + radius).coerceIn(sy + 1, bmp.height)
-
-                  var blueCount = 0
-                  var total = 0
-                  val hsv = FloatArray(3)
-                  var y = sy
-                  while (y < ey) {
-                      var x = sx
-                      while (x < ex) {
-                          val p = bmp.getPixel(x, y)
-                          Color.RGBToHSV((p shr 16) and 0xFF, (p shr 8) and 0xFF, p and 0xFF, hsv)
-                          if (hsv[0] in 185f..225f && hsv[1] > 0.55f && hsv[2] > 0.55f) blueCount++
-                          total++
-                          x += 2
-                      }
-                      y += 2
-                  }
-                  return if (total > 0) (blueCount * 100) / total else 0
               }
 
               private fun tapPoint(x: Float, y: Float) {
@@ -1031,15 +1064,30 @@ jobs:
                   tapPoint(loc[0] + view.width / 2f, loc[1] + view.height / 2f)
               }
 
+              private fun triggerAsyncOcrCheck() {
+                  ocrExecutor.execute {
+                      val bmp = getLatestFrameCopy() ?: return@execute
+                      val items = ocrHelper?.scan(bmp) ?: emptyList()
+                      bmp.recycle()
+                      ocrEscaped = ocrHelper?.isFishEscapedText(items) == true
+                      ocrMenuVisible = ocrHelper?.isTopRightMenuVisible(items, screenW, screenH) == true
+                      ocrLastTag = when {
+                          ocrEscaped -> "Sổng"
+                          ocrMenuVisible -> "Menu"
+                          else -> "Đang câu"
+                      }
+                  }
+              }
+
               private fun startBotLoop() {
-                  executor.execute {
+                  botExecutor.execute {
                       var state = BotState.CASTING
                       var stateStartTime = System.currentTimeMillis()
                       var bgR: FloatArray? = null
                       var bgG: FloatArray? = null
                       var bgB: FloatArray? = null
                       var lastAiCheck = 0L
-                      var lastOcrCheck = 0L
+                      var lastOcrTrigger = 0L
                       var lastPreviewUpdate = 0L
                       var smallShadowStrikes = 0
                       var failedCastCount = 0
@@ -1047,12 +1095,6 @@ jobs:
 
                       while (isRunning) {
                           try {
-                              if (ensureDisplayMatchesScreen()) {
-                                  bgR = null
-                                  Thread.sleep(150)
-                                  continue
-                              }
-
                               val now = System.currentTimeMillis()
                               when (state) {
                                   BotState.CASTING -> {
@@ -1060,8 +1102,7 @@ jobs:
                                       tapDotCenter(castDot)
                                       Thread.sleep(Random.nextLong(1250L, 1550L))
 
-                                      // Kiểm tra bằng OCR xem đã vào trạng thái thả cần chưa
-                                      val checkBmp = captureScreen()
+                                      val checkBmp = getLatestFrameCopy()
                                       if (checkBmp != null) {
                                           val items = ocrHelper?.scan(checkBmp) ?: emptyList()
                                           val keepItem = ocrHelper?.findKeepButton(items, screenH)
@@ -1070,18 +1111,21 @@ jobs:
                                           checkBmp.recycle()
 
                                           if (keepItem != null) {
+                                              ocrLastTag = "B.Quản"
                                               updateStatus("OCR thấy Bảo quản -> BẤM!")
                                               tapPoint(keepItem.cx, keepItem.cy)
-                                              Thread.sleep(1100)
+                                              Thread.sleep(1150)
                                               continue
                                           }
                                           if (repairItem != null) {
+                                              ocrLastTag = repairItem.raw.take(8)
                                               updateStatus("OCR thấy '${repairItem.raw}' -> BẤM!")
                                               tapPoint(repairItem.cx, repairItem.cy)
-                                              Thread.sleep(1100)
+                                              Thread.sleep(1150)
                                               continue
                                           }
                                           if (menuStillUp) {
+                                              ocrLastTag = "Menu"
                                               failedCastCount++
                                               updateStatus("Chưa thả được cần ($failedCastCount/3)")
                                               if (failedCastCount == 1 && autoRepair) {
@@ -1097,12 +1141,18 @@ jobs:
                                               failedCastCount = 0
                                               vlmAttempts = 0
                                           }
+                                      } else {
+                                          updateStatus("Đang chờ khung hình...", Color.RED)
+                                          Thread.sleep(400)
+                                          continue
                                       }
 
                                       bgR = null
+                                      ocrMenuVisible = false
+                                      ocrEscaped = false
                                       smallShadowStrikes = 0
                                       lastAiCheck = System.currentTimeMillis()
-                                      lastOcrCheck = System.currentTimeMillis()
+                                      lastOcrTrigger = System.currentTimeMillis()
                                       stateStartTime = System.currentTimeMillis()
                                       state = BotState.WAITING_BITE
                                   }
@@ -1113,7 +1163,19 @@ jobs:
                                           continue
                                       }
 
-                                      val bmp = captureScreen()
+                                      // Đọc kết quả từ luồng OCR nền (không làm chậm luồng bắt !)
+                                      if (now - stateStartTime > 2600L && (ocrEscaped || ocrMenuVisible)) {
+                                          updateStatus("Cần đã thu lên -> Quăng lại!")
+                                          Thread.sleep(450)
+                                          state = BotState.CASTING
+                                          continue
+                                      }
+                                      if (now - lastOcrTrigger > 1600L && now - stateStartTime > 2400L) {
+                                          lastOcrTrigger = now
+                                          triggerAsyncOcrCheck()
+                                      }
+
+                                      val bmp = getLatestFrameCopy()
                                       if (bmp != null) {
                                           val roi = cropRoi(bmp)
                                           if (roi != null) {
@@ -1137,17 +1199,14 @@ jobs:
                                                   val g = (p shr 8) and 0xFF
                                                   val b = p and 0xFF
 
-                                                  // Đếm mảng trắng tinh (bong bóng nhu cầu / thông báo)
                                                   if (r > 225 && g > 225 && b > 225) {
                                                       whiteCount++
                                                   }
 
-                                                  // So lệch màu 3 kênh RGB -> bắt mọi màu dấu !
                                                   val dC = abs(r - bgR!![i]) + abs(g - bgG!![i]) + abs(b - bgB!![i])
                                                   if (dC > 65f) {
                                                       deltaCount++
                                                   } else {
-                                                      // Cập nhật nền từ từ (xả nhanh nếu nền đang tối dần)
                                                       val alpha = if (r + g + b < bgR!![i] + bgG!![i] + bgB!![i] - 25f) 0.30f else 0.03f
                                                       bgR!![i] = bgR!![i] * (1f - alpha) + r * alpha
                                                       bgG!![i] = bgG!![i] * (1f - alpha) + g * alpha
@@ -1155,7 +1214,7 @@ jobs:
                                                   }
                                               }
 
-                                              if (now - lastPreviewUpdate > 200L) {
+                                              if (now - lastPreviewUpdate > 180L) {
                                                   lastPreviewUpdate = now
                                                   val previewCopy = roi.copy(Bitmap.Config.ARGB_8888, false)
                                                   mainHandler.post { previewImg.setImageBitmap(previewCopy) }
@@ -1177,21 +1236,6 @@ jobs:
                                                   continue
                                               }
 
-                                              // Mỗi 1.8 giây: OCR kiểm tra xem cần có tự nhấc lên hoặc cá sổng không
-                                              if (now - lastOcrCheck > 1800L && now - stateStartTime > 2500L) {
-                                                  lastOcrCheck = now
-                                                  val items = ocrHelper?.scan(bmp) ?: emptyList()
-                                                  if (ocrHelper?.isFishEscapedText(items) == true ||
-                                                      ocrHelper?.isTopRightMenuVisible(items, screenW, screenH) == true) {
-                                                      bmp.recycle()
-                                                      updateStatus("Cần đã thu lên -> Quăng lại ngay!")
-                                                      Thread.sleep(450)
-                                                      state = BotState.CASTING
-                                                      continue
-                                                  }
-                                              }
-
-                                              // Lọc bóng cá ONNX (nếu bật)
                                               if (filterMode > 0 && detector != null && now - lastAiCheck > 1200L) {
                                                   lastAiCheck = now
                                                   val fish = detector?.detectBestFish(bmp, 0.30f)
@@ -1228,7 +1272,6 @@ jobs:
                                   }
 
                                   BotState.REELING -> {
-                                      // Độ trễ phản xạ giống người thật (80-190ms)
                                       Thread.sleep(Random.nextLong(80L, 190L))
                                       tapDotCenter(reelDot)
                                       Thread.sleep(Random.nextLong(2100L, 2500L))
@@ -1239,46 +1282,40 @@ jobs:
                                       val waitStart = System.currentTimeMillis()
                                       var stored = false
 
-                                      while (isRunning && System.currentTimeMillis() - waitStart < 4500L) {
-                                          val bmp = captureScreen()
+                                      while (isRunning && System.currentTimeMillis() - waitStart < 4800L) {
+                                          val bmp = getLatestFrameCopy()
                                           if (bmp != null) {
                                               val items = ocrHelper?.scan(bmp) ?: emptyList()
+                                              bmp.recycle()
                                               val keepItem = ocrHelper?.findKeepButton(items, screenH)
                                               val escaped = ocrHelper?.isFishEscapedText(items) == true
-                                              val bluePct = getBlueStorePercent(bmp)
-                                              bmp.recycle()
 
                                               if (escaped) {
+                                                  ocrLastTag = "Sổng"
                                                   updateStatus("Cá sổng -> Quăng lại ngay")
                                                   break
                                               }
                                               if (keepItem != null) {
+                                                  ocrLastTag = "B.Quản"
                                                   updateStatus("OCR thấy Bảo quản -> BẤM!")
                                                   tapPoint(keepItem.cx, keepItem.cy)
                                                   stored = true
                                                   break
                                               }
-                                              if (bluePct >= 25) {
-                                                  updateStatus("Màu B.Quản ($bluePct%) -> BẤM!")
-                                                  tapDotCenter(storeDot)
-                                                  stored = true
-                                                  break
-                                              }
-                                              updateStatus("Quét OCR Bảo quản...")
+                                              updateStatus("OCR tìm nút Bảo quản...")
                                           }
-                                          Thread.sleep(180)
+                                          Thread.sleep(160)
                                       }
 
                                       if (stored) {
                                           catchCount++
                                           Thread.sleep(Random.nextLong(1200L, 1500L))
-                                          // Kiểm tra nếu còn bảng cá mới / vương miện thì bấm thêm nhịp
-                                          val bmp2 = captureScreen()
+                                          val bmp2 = getLatestFrameCopy()
                                           if (bmp2 != null) {
                                               val items2 = ocrHelper?.scan(bmp2) ?: emptyList()
+                                              bmp2.recycle()
                                               val keep2 = ocrHelper?.findKeepButton(items2, screenH)
                                               val confirm2 = ocrHelper?.findRepairOrConfirm(items2)
-                                              bmp2.recycle()
                                               if (keep2 != null) {
                                                   tapPoint(keep2.cx, keep2.cy)
                                                   Thread.sleep(900)
@@ -1288,7 +1325,6 @@ jobs:
                                               }
                                           }
 
-                                          // Nghỉ nhịp phiên (Humanization)
                                           if (catchCount % 35 == 0) {
                                               val restSec = Random.nextInt(15, 26)
                                               updateStatus("Nghỉ phiên ${restSec}s (#$catchCount)...")
@@ -1302,12 +1338,13 @@ jobs:
                                       updateStatus("Thử sửa cần trực tiếp...")
                                       tapDotCenter(repairDot)
                                       Thread.sleep(Random.nextLong(900L, 1200L))
-                                      val bmp = captureScreen()
+                                      val bmp = getLatestFrameCopy()
                                       if (bmp != null) {
                                           val items = ocrHelper?.scan(bmp) ?: emptyList()
-                                          val confirm = ocrHelper?.findRepairOrConfirm(items)
                                           bmp.recycle()
+                                          val confirm = ocrHelper?.findRepairOrConfirm(items)
                                           if (confirm != null) {
+                                              ocrLastTag = confirm.raw.take(8)
                                               updateStatus("OCR bấm '${confirm.raw}'")
                                               tapPoint(confirm.cx, confirm.cy)
                                               Thread.sleep(1000)
@@ -1328,7 +1365,12 @@ jobs:
                                           break
                                       }
                                       updateStatus("Gọi Gemini AI xử lý kẹt ($vlmAttempts/3)...", Color.parseColor("#1565C0"))
-                                      val bmp = captureScreen()
+                                      // Ẩn overlay 120ms để chụp ảnh game sạch gửi AI
+                                      setOverlaysVisible(false)
+                                      Thread.sleep(140)
+                                      val bmp = getLatestFrameCopy()
+                                      setOverlaysVisible(true)
+
                                       if (bmp != null) {
                                           val act = vlmAgent?.analyzeStuckScreen(bmp, screenW, screenH)
                                           bmp.recycle()
@@ -1354,7 +1396,7 @@ jobs:
                               Thread.sleep(500)
                           }
                       }
-                      if (isRunning.not()) {
+                      if (!isRunning) {
                           mainHandler.post {
                               toggleBtn.text = "▶ BẮT ĐẦU"
                               setMarkersTouchable(true)
@@ -1372,16 +1414,23 @@ jobs:
 
               override fun onDestroy() {
                   isRunning = false
+                  mainHandler.removeCallbacks(fpsRunnable)
                   super.onDestroy()
                   if (::panelView.isInitialized) windowManager.removeView(panelView)
                   if (::roiBox.isInitialized) windowManager.removeView(roiBox)
                   if (::castDot.isInitialized) windowManager.removeView(castDot)
                   if (::reelDot.isInitialized) windowManager.removeView(reelDot)
-                  if (::storeDot.isInitialized) windowManager.removeView(storeDot)
                   if (::repairDot.isInitialized) windowManager.removeView(repairDot)
                   virtualDisplay?.release()
                   imageReader?.close()
                   mediaProjection?.stop()
+                  synchronized(frameLock) {
+                      latestFrame?.recycle()
+                      latestFrame = null
+                  }
+                  captureThread.quitSafely()
+                  botExecutor.shutdownNow()
+                  ocrExecutor.shutdownNow()
                   detector?.close()
                   ocrHelper?.close()
               }
@@ -1422,13 +1471,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v10.0 AI"
+                      text = "FishBot v10.1 Pro"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Tự đọc chữ Bảo quản / Sửa / Cá sổng bằng OCR offline\n• Bắt dấu ! mọi màu (RGB Delta) + Chặn bong bóng trắng\n• Tự biết khi cần nhấc lên để quăng lại ngay\n• Dán Gemini API Key bên dưới (tùy chọn) để tự xử lý Captcha/popup khi treo ngủ."
+                      text = "• Sửa triệt để chụp màn hình Android 14/HyperOS (có hiện FPS)\n• Bỏ chấm tím B.QUẢN -> OCR đọc thẳng chữ Bảo quản\n• Tách 2 luồng độc lập: bắt dấu ! mọi màu + OCR trạng thái\n• Dán Gemini API Key (tùy chọn) để tự giải Captcha/popup khi ngủ."
                       textSize = 12.5f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 12, 0, 20)
@@ -1460,14 +1509,14 @@ jobs:
                   }
 
                   val btnAccess = Button(this).apply {
-                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v10.0 AI)"
+                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v10.1)"
                       setOnClickListener {
                           startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                       }
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "3. Khởi động Bảng điều khiển v10.0 AI"
+                      text = "3. Khởi động Bảng điều khiển v10.1"
                       setOnClickListener {
                           prefs.edit().putString("gemini_api_key", apiInput.text.toString().trim()).apply()
                           if (!Settings.canDrawOverlays(this@MainActivity)) {
@@ -1512,8 +1561,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v10.0 AI
+      - name: Upload APK v10.1 Pro
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v10.0-AI
+          name: PlayTogether-FishBot-v10.1-PRO
           path: app/build/outputs/apk/debug/app-debug.apk
