@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v12.0 Pro (Anti-Bubble Veto + 2x2 Downsample + Zero-OCR Fast Cast)
+name: Build Play Together Fishing Bot v12.1 (v11.5 Visual Core + Safe Bubble Filter + Fast Cycle)
 
 on:
   push:
@@ -39,7 +39,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v12.0 Pro
+      - name: Generate Android Project v12.1
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -62,7 +62,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV120"
+          rootProject.name = "PlayTogetherBotV121"
           include ':app'
           EOF
 
@@ -93,8 +93,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 120
-                  versionName "12.0-PRO"
+                  versionCode 121
+                  versionName "12.1-STABLE"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -130,8 +130,8 @@ jobs:
 
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
-              <string name="app_name">FishBot v12.0</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v12.0 Pro</string>
+              <string name="app_name">FishBot v12.1</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v12.1 Stable</string>
           </resources>
           EOF
 
@@ -200,10 +200,9 @@ jobs:
           import kotlin.math.min
 
           /**
-           * Lõi nhận diện dấu ! v12.0 Pro:
-           * - Chốt 1 (Achromatic Filter): Loại toàn bộ trắng/xám/đen (chroma < 28) -> xóa sạch chữ và viền xám khử răng cưa.
-           * - Chốt 2 (White-Bubble Veto): Quét vành đai 4px quanh vật thể trên ảnh gốc; nếu >= 35% là nền trắng bong bóng chat -> hủy về 0%.
-           * - Frozen Background + Column-Profile + Margin Isolation.
+           * Lõi nhận diện dấu ! v12.1:
+           * - Khôi phục 100% độ nhạy bắt dấu ! của v11.5 (giữ nguyên dấu ! mờ/pastel & viền sáng).
+           * - Chống bong bóng chat an toàn: chỉ chặn khi có dải trắng đặc nằm ngang >= 24px (bong bóng chat thật).
            */
           class TwoPartMarkDetector {
               val gSize = 64
@@ -253,9 +252,12 @@ jobs:
                   fgMask.fill(0)
                   colCount.fill(0)
                   var totalFg = 0
+                  var chatBubbleRows = 0
 
                   for (y in 0 until gSize) {
                       val rowOff = y * gSize
+                      var whiteRun = 0
+                      var maxWhiteRun = 0
                       for (x in 0 until gSize) {
                           val i = rowOff + x
                           val p = pixels[i]
@@ -267,24 +269,37 @@ jobs:
                           val minC = min(r, min(g, b))
                           val chroma = maxC - minC
 
-                          // Chốt 1: Loại toàn bộ dải vô sắc (trắng tuyết, nền bong bóng, chữ đen & viền xám chữ)
-                          val isAchromatic = (chroma < 28)
+                          val isPureWhite = (minC > 235 && chroma < 16)
+                          if (isPureWhite) {
+                              whiteRun++
+                              if (whiteRun > maxWhiteRun) maxWhiteRun = whiteRun
+                          } else {
+                              whiteRun = 0
+                          }
+
+                          val isWhiteNoise = (minC > 222 && chroma < 22)
+                          val isBlackText = (maxC < 42 && chroma < 18)
 
                           val dC = abs(r - bgR[i]) + abs(g - bgG[i]) + abs(b - bgB[i])
-                          if (dC > 22f && !isAchromatic) {
+                          if (dC > 22f && !isWhiteNoise && !isBlackText) {
                               fgMask[i] = 1
                               fgDelta[i] = dC
                               colCount[x]++
                               totalFg++
-                          } else if (dC <= 22f && !isAchromatic) {
+                          } else if (dC <= 22f && !isWhiteNoise && !isBlackText) {
                               bgR[i] = bgR[i] * 0.96f + r * 0.04f
                               bgG[i] = bgG[i] * 0.96f + g * 0.04f
                               bgB[i] = bgB[i] * 0.96f + b * 0.04f
                           }
                       }
+                      // Dải trắng đặc rộng >= 24px là đặc trưng duy nhất của khung bong bóng chat
+                      if (maxWhiteRun >= 24) chatBubbleRows++
                   }
 
-                  if (totalFg < 12 || totalFg > (area * 38) / 100) return 0
+                  // Nếu có bong bóng chat trắng lớn tràn vào ô đỏ (>= 6 hàng rộng >= 24px) -> bỏ qua khung này
+                  if (chatBubbleRows >= 6) return 0
+
+                  if (totalFg < 14 || totalFg > (area * 38) / 100) return 0
 
                   val stripW = 11
                   var bestX0 = 0
@@ -299,7 +314,7 @@ jobs:
                           bestX0 = x - stripW + 1
                       }
                   }
-                  if (bestSum < 12) return 0
+                  if (bestSum < 14) return 0
 
                   val x1 = (bestX0 + stripW - 1).coerceAtMost(gSize - 1)
 
@@ -335,33 +350,6 @@ jobs:
                   val aspect = bh.toFloat() / bw.toFloat()
                   if (aspect < 1.35f) return 0
 
-                  // Chốt 2 (White-Bubble Veto): Quét vành đai 4px quanh vật thể trên ảnh gốc
-                  // Nếu nằm bên trong bong bóng chat trắng -> hủy điểm về 0% ngay lập tức
-                  val ringL = (minX - 4).coerceAtLeast(0)
-                  val ringR = (maxX + 4).coerceAtMost(gSize - 1)
-                  val ringT = (minY - 4).coerceAtLeast(0)
-                  val ringB = (maxY + 4).coerceAtMost(gSize - 1)
-                  var ringTotal = 0
-                  var ringWhite = 0
-                  for (y in ringT..ringB) {
-                      val rowOff = y * gSize
-                      for (x in ringL..ringR) {
-                          if (x in minX..maxX && y in minY..maxY) continue
-                          ringTotal++
-                          val p = pixels[rowOff + x]
-                          val r = (p shr 16) and 0xFF
-                          val g = (p shr 8) and 0xFF
-                          val b = p and 0xFF
-                          val maxC = max(r, max(g, b))
-                          val minC = min(r, min(g, b))
-                          if (minC > 215 && (maxC - minC) < 25) {
-                              ringWhite++
-                          }
-                      }
-                  }
-                  if (ringTotal > 0 && ringWhite * 100 / ringTotal >= 35) return 0
-
-                  // Kiểm tra Lề Trái & Lề Phải (Margin Isolation)
                   val leftStart = (bestX0 - 5).coerceAtLeast(0)
                   val leftEnd = (bestX0 - 1).coerceAtLeast(0)
                   val rightStart = (x1 + 1).coerceAtMost(gSize - 1)
@@ -383,7 +371,6 @@ jobs:
                   val marginRatio = if (marginArea > 0) marginFg.toFloat() / marginArea else 0f
                   if (marginRatio > 0.28f) return 0
 
-                  // Kiểm tra cấu trúc 2 mảnh (Thanh dọc + Khoảng hở + Chấm tròn)
                   var hasTwoPart = false
                   var upperRows = 0
                   var gapRows = 0
@@ -422,7 +409,7 @@ jobs:
                   val avgDelta = deltaSum / bestSum
                   val concentration = bestSum.toFloat() / totalFg.toFloat()
 
-                  var score = 28
+                  var score = 26
                   if (hasTwoPart) score += 26
                   if (aspect >= 1.9f) score += 10
                   if (marginRatio < 0.08f) score += 12 else if (marginRatio < 0.16f) score += 6
@@ -1195,7 +1182,6 @@ jobs:
               private val roiFrameSeq = AtomicLong(0L)
               @Volatile private var hasRoiFrame = false
 
-              // Chữ ký màu góc trên phải (gần nút Bản đồ / Cửa hàng) để kiểm tra Zero-OCR siêu tốc (0.1ms)
               @Volatile private var topRightSigR = 0
               @Volatile private var topRightSigG = 0
               @Volatile private var topRightSigB = 0
@@ -1500,7 +1486,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v12.0 Pro sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v12.1 sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1547,32 +1533,15 @@ jobs:
                           val rh = (roiScreenH - pad * 2).coerceIn(2, screenH - sy)
 
                           val bufLimit = buffer.limit()
-                          val useArea2x2 = (rw >= 128 && rh >= 128)
                           synchronized(roiLock) {
                               for (gy in 0 until 64) {
                                   val y = sy + (gy * rh) / 64
-                                  val y2 = (y + 1).coerceAtMost(screenH - 1)
                                   val rowBase = y * rowStride
-                                  val rowBase2 = y2 * rowStride
                                   val gridRow = gy * 64
                                   for (gx in 0 until 64) {
                                       val x = sx + (gx * rw) / 64
                                       val off = rowBase + x * pixelStride
-                                      if (useArea2x2) {
-                                          val x2 = (x + 1).coerceAtMost(screenW - 1)
-                                          val off2 = rowBase + x2 * pixelStride
-                                          val off3 = rowBase2 + x * pixelStride
-                                          val off4 = rowBase2 + x2 * pixelStride
-                                          if (off4 + 2 < bufLimit) {
-                                              val red = ((buffer.get(off).toInt() and 0xFF) + (buffer.get(off2).toInt() and 0xFF) +
-                                                  (buffer.get(off3).toInt() and 0xFF) + (buffer.get(off4).toInt() and 0xFF)) shr 2
-                                              val grn = ((buffer.get(off + 1).toInt() and 0xFF) + (buffer.get(off2 + 1).toInt() and 0xFF) +
-                                                  (buffer.get(off3 + 1).toInt() and 0xFF) + (buffer.get(off4 + 1).toInt() and 0xFF)) shr 2
-                                              val blu = ((buffer.get(off + 2).toInt() and 0xFF) + (buffer.get(off2 + 2).toInt() and 0xFF) +
-                                                  (buffer.get(off3 + 2).toInt() and 0xFF) + (buffer.get(off4 + 2).toInt() and 0xFF)) shr 2
-                                              latestRoiGrid[gridRow + gx] = (0xFF shl 24) or (red shl 16) or (grn shl 8) or blu
-                                          }
-                                      } else if (off + 2 < bufLimit) {
+                                      if (off + 2 < bufLimit) {
                                           val red = buffer.get(off).toInt() and 0xFF
                                           val grn = buffer.get(off + 1).toInt() and 0xFF
                                           val blu = buffer.get(off + 2).toInt() and 0xFF
@@ -1584,7 +1553,6 @@ jobs:
                               roiFrameSeq.incrementAndGet()
                           }
 
-                          // Lấy chữ ký màu 4x4 góc trên phải (vùng nút Cửa hàng/Sự kiện) cho Zero-OCR Fast Cast
                           val mx = (screenW * 0.94f).toInt().coerceIn(8, screenW - 10)
                           val my = (screenH * 0.14f).toInt().coerceIn(8, screenH - 10)
                           var sr = 0; var sg = 0; var sb = 0
@@ -1663,7 +1631,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV120",
+                      "FishBotV121",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1697,17 +1665,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v120"
+                  val channelId = "fish_bot_v121"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v12.0 Pro", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v12.1 Stable", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v12.0 Pro")
-                      .setContentText("Diệt 100% bong bóng chat • Vung cần Zero-OCR siêu tốc")
+                      .setContentTitle("FishBot v12.1 Stable")
+                      .setContentText("Lõi bắt ! v11.5 + Chặn bong bóng chat an toàn + Thu hoạch siêu tốc")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(120, notif)
+                  startForeground(121, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -2221,7 +2189,6 @@ jobs:
                                           continue
                                       }
 
-                                      // Lưu chữ ký màu góc trên phải trước khi bấm CÂU
                                       val preR = topRightSigR
                                       val preG = topRightSigG
                                       val preB = topRightSigB
@@ -2230,7 +2197,6 @@ jobs:
                                       tapDotCenter(castDot)
                                       Thread.sleep(340)
 
-                                      // Zero-OCR Fast Path: nếu góc trên phải đã đổi màu (menu đã ẩn -> quăng thành công), bỏ qua OCR!
                                       val menuColorDelta = abs(topRightSigR - preR) + abs(topRightSigG - preG) + abs(topRightSigB - preB)
                                       val fastCastOk = (menuColorDelta >= 35)
 
@@ -2394,7 +2360,6 @@ jobs:
                                       while (isRunning && SystemClock.elapsedRealtime() - waitStart < 3200L) {
                                           val bmp = grabHalfFullFrame(120L)
                                           if (bmp != null) {
-                                              // Chỉ quét dải dưới cùng (38% màn hình) -> OCR nhanh ~35ms
                                               val items = ocrHelper?.scanScaled(bmp, screenW, screenH, getPanelExcludeRect(), 0.62f) ?: emptyList()
                                               bmp.recycle()
                                               val collectItem = ocrHelper?.findCollectOrRewardButton(items, screenH)
@@ -2559,13 +2524,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v12.0 Pro"
+                      text = "FishBot v12.1 Stable"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Diệt 100% bong bóng chat (Chroma<28 + Cổng phủ quyết viền trắng)\n• Lấy mẫu 2x2 chống mất nét dấu ! + Vung cần Zero-OCR nhanh gấp 3 lần\n• Treo đêm Immortal-AFK không tự tắt + chạy mượt khi cắm sạc 67W."
+                      text = "• Khôi phục lõi bắt ! nhạy chuẩn của v11.5 (không giết nhầm dấu ! mờ/viền sáng)\n• Chặn bong bóng chat an toàn (chỉ chặn dải trắng ngang >= 24px)\n• Vung cần Zero-OCR + Thu hoạch siêu tốc + Treo đêm Immortal-AFK."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 10, 0, 18)
@@ -2597,7 +2562,7 @@ jobs:
                   }
 
                   val btnAccess = Button(this).apply {
-                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v12.0)"
+                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v12.1)"
                       setOnClickListener {
                           startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                       }
@@ -2615,7 +2580,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "3. Khởi động Bảng điều khiển v12.0"
+                      text = "3. Khởi động Bảng điều khiển v12.1"
                       setOnClickListener {
                           prefs.edit().putString("gemini_api_key", apiInput.text.toString().trim()).apply()
                           if (!Settings.canDrawOverlays(this@MainActivity)) {
@@ -2661,8 +2626,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v12.0 Pro
+      - name: Upload APK v12.1 Stable
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v12.0-PRO
+          name: PlayTogether-FishBot-v12.1-STABLE
           path: app/build/outputs/apk/debug/app-debug.apk
