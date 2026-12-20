@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v12.4 All-Fish (Giant B6 Auto-Fight + v12.3 Stable Core)
+name: Build Play Together Fishing Bot v12.5 (Anti-Run Stationary-X + Safe-Cast Fix)
 
 on:
   push:
@@ -39,7 +39,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v12.4 All-Fish
+      - name: Generate Android Project v12.5
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -62,7 +62,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV124"
+          rootProject.name = "PlayTogetherBotV125"
           include ':app'
           EOF
 
@@ -93,8 +93,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 124
-                  versionName "12.4-ALLFISH"
+                  versionCode 125
+                  versionName "12.5-ANTIRUN"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -130,8 +130,8 @@ jobs:
 
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
-              <string name="app_name">FishBot v12.4</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v12.4 All-Fish</string>
+              <string name="app_name">FishBot v12.5</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v12.5 Anti-Run</string>
           </resources>
           EOF
 
@@ -199,6 +199,18 @@ jobs:
           import kotlin.math.max
           import kotlin.math.min
 
+          data class MarkResult(
+              val score: Int,
+              val hasTwoPart: Boolean,
+              val centerX: Int
+          )
+
+          /**
+           * Lõi nhận diện dấu ! v12.5 Anti-Run:
+           * - Chặn vật thể chạm mép trái/phải ô đỏ (người/đồ vật từ ngoài quét vào).
+           * - Trả về tọa độ centerX & cờ hasTwoPart để khóa Stationary-X (chống người chạy ngang).
+           * - Giữ nguyên độ nhạy bắt dấu ! và Auto-Relearn BG chống kẹt M:0%.
+           */
           class TwoPartMarkDetector {
               val gSize = 64
               private val area = gSize * gSize
@@ -220,8 +232,9 @@ jobs:
                   globalShiftFrames = 0
               }
 
-              fun detectPct(pixels: IntArray): Int {
-                  if (pixels.size < area) return 0
+              fun detect(pixels: IntArray): MarkResult {
+                  val zero = MarkResult(0, false, -1)
+                  if (pixels.size < area) return zero
 
                   if (!initialized) {
                       for (i in 0 until area) {
@@ -233,7 +246,7 @@ jobs:
                       initialized = true
                       warmupFrames = 1
                       globalShiftFrames = 0
-                      return 0
+                      return zero
                   }
 
                   if (warmupFrames < 3) {
@@ -244,7 +257,7 @@ jobs:
                           bgB[i] = bgB[i] * 0.65f + (p and 0xFF) * 0.35f
                       }
                       warmupFrames++
-                      return 0
+                      return zero
                   }
 
                   fgMask.fill(0)
@@ -293,7 +306,7 @@ jobs:
                       if (maxWhiteRun >= 24) chatBubbleRows++
                   }
 
-                  if (chatBubbleRows >= 6) return 0
+                  if (chatBubbleRows >= 6) return zero
 
                   if (totalFg > (area * 38) / 100) {
                       globalShiftFrames++
@@ -307,12 +320,12 @@ jobs:
                           warmupFrames = 1
                           globalShiftFrames = 0
                       }
-                      return 0
+                      return zero
                   } else {
                       globalShiftFrames = 0
                   }
 
-                  if (totalFg < 14) return 0
+                  if (totalFg < 14) return zero
 
                   val stripW = 11
                   var bestX0 = 0
@@ -327,7 +340,7 @@ jobs:
                           bestX0 = x - stripW + 1
                       }
                   }
-                  if (bestSum < 14) return 0
+                  if (bestSum < 14) return zero
 
                   val x1 = (bestX0 + stripW - 1).coerceAtMost(gSize - 1)
 
@@ -357,11 +370,14 @@ jobs:
                       }
                   }
 
+                  // Chặn vật thể/người chạy từ ngoài mép trái/phải quét vào ô đỏ
+                  if (minX <= 1 || maxX >= gSize - 2) return zero
+
                   val bh = maxY - minY + 1
                   val bw = (maxX - minX + 1).coerceAtLeast(1)
-                  if (bh < 8 || bh > 56) return 0
+                  if (bh < 8 || bh > 56) return zero
                   val aspect = bh.toFloat() / bw.toFloat()
-                  if (aspect < 1.35f) return 0
+                  if (aspect < 1.35f) return zero
 
                   val leftStart = (bestX0 - 5).coerceAtLeast(0)
                   val leftEnd = (bestX0 - 1).coerceAtLeast(0)
@@ -382,7 +398,7 @@ jobs:
                       }
                   }
                   val marginRatio = if (marginArea > 0) marginFg.toFloat() / marginArea else 0f
-                  if (marginRatio > 0.28f) return 0
+                  if (marginRatio > 0.28f) return zero
 
                   var hasTwoPart = false
                   var upperRows = 0
@@ -429,7 +445,8 @@ jobs:
                   if (concentration > 0.65f) score += 8
                   score += ((avgDelta - 20f) * 0.45f).toInt().coerceIn(0, 26)
 
-                  return score.coerceIn(0, 100)
+                  val cx = (minX + maxX) / 2
+                  return MarkResult(score.coerceIn(0, 100), hasTwoPart, cx)
               }
           }
           EOF
@@ -1255,7 +1272,7 @@ jobs:
 
               @Volatile private var isRunning = false
               @Volatile private var isWaitingBite = false
-              @Volatile private var giantFightEnabled = true
+              @Volatile private var giantFightEnabled = false
               @Volatile private var filterLevel = 0
               @Volatile private var autoBait = false
               @Volatile private var ecoMode = false
@@ -1540,7 +1557,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v12.4 All-Fish sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v12.5 Anti-Run sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1808,7 +1825,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV124",
+                      "FishBotV125",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1889,17 +1906,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v124"
+                  val channelId = "fish_bot_v125"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v12.4 All-Fish", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v12.5 Anti-Run", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v12.4 All-Fish")
-                      .setContentText("Tự kéo co Cá Khổng Lồ B6 • Thu hoạch nhanh • Không bỏ lỡ cá")
+                      .setContentTitle("FishBot v12.5 Anti-Run")
+                      .setContentText("Khóa X tĩnh chống người chạy • Chống đơ sau Bảo quản")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(124, notif)
+                  startForeground(125, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -2097,7 +2114,7 @@ jobs:
                       }
                   }
 
-                  giantBtn = compactBtn("🦈 B6: BẬT").apply {
+                  giantBtn = compactBtn("🦈 B6: TẮT").apply {
                       setOnClickListener {
                           giantFightEnabled = !giantFightEnabled
                           text = if (giantFightEnabled) "🦈 B6: BẬT" else "🦈 B6: TẮT"
@@ -2361,9 +2378,10 @@ jobs:
 
               private fun waitCardCloseAndNext(cardSnap: MenuSnapshot?) {
                   catchCount++
-                  Thread.sleep(100)
+                  // Chờ thẻ cá đóng hẳn (tối thiểu 240ms) để bấm CÂU không bị hụt và Menu-Diff không báo ảo
+                  Thread.sleep(160)
                   if (cardSnap != null) {
-                      val closeEnd = SystemClock.elapsedRealtime() + 280L
+                      val closeEnd = SystemClock.elapsedRealtime() + 300L
                       var lastSeq = cardSnap.seq
                       while (isRunning && SystemClock.elapsedRealtime() < closeEnd) {
                           val curSeq = menuGridSeq.get()
@@ -2371,14 +2389,14 @@ jobs:
                               lastSeq = curSeq
                               val (changed, curLum) = countChangedMenuCells(cardSnap, threshold = 24)
                               if (changed >= 35 || curLum >= cardSnap.meanLum + 16f) {
-                                  Thread.sleep(55)
+                                  Thread.sleep(100)
                                   break
                               }
                           }
                           Thread.sleep(12)
                       }
                   } else {
-                      Thread.sleep(140)
+                      Thread.sleep(160)
                   }
 
                   if (catchCount % 40 == 0) {
@@ -2396,6 +2414,7 @@ jobs:
                       var lastOcrTrigger = 0L
                       var lastProcessedSeq = -1L
                       var consecutiveHits = 0
+                      var lastHitX = -1
                       var failedCastCount = 0
                       var vlmAttempts = 0
                       var sensorsArmed = false
@@ -2469,7 +2488,7 @@ jobs:
                                       updateStatus("Quăng cần... (Cá: $catchCount)")
                                       tapDotCenter(castDot)
 
-                                      Thread.sleep(110)
+                                      Thread.sleep(130)
                                       var fastCastOk = false
                                       var lastSeq = preSnap.seq
                                       val castPollEnd = SystemClock.elapsedRealtime() + 380L
@@ -2477,9 +2496,9 @@ jobs:
                                           val curSeq = menuGridSeq.get()
                                           if (curSeq != lastSeq) {
                                               lastSeq = curSeq
-                                              val (changed, curLum) = countChangedMenuCells(preSnap, threshold = 30)
+                                              val (changed, curLum) = countChangedMenuCells(preSnap, threshold = 32)
                                               val lumRatio = curLum / preSnap.meanLum.coerceAtLeast(1f)
-                                              if (changed >= 48 && lumRatio in 0.78f..1.35f) {
+                                              if (changed >= 56 && lumRatio in 0.80f..1.30f) {
                                                   fastCastOk = true
                                                   break
                                               }
@@ -2502,7 +2521,7 @@ jobs:
                                               if (keepItem != null) {
                                                   updateStatus("OCR bấm '${keepItem.raw}'")
                                                   tapPoint(keepItem.cx, keepItem.cy)
-                                                  Thread.sleep(220)
+                                                  Thread.sleep(260)
                                                   failedCastCount = 0
                                                   continue
                                               }
@@ -2520,7 +2539,7 @@ jobs:
                                                       state = BotState.VLM_RECOVERY
                                                       continue
                                                   }
-                                                  Thread.sleep(160)
+                                                  Thread.sleep(180)
                                                   continue
                                               } else {
                                                   failedCastCount = 0
@@ -2539,6 +2558,7 @@ jobs:
                                       sensorsArmed = false
                                       lastProcessedSeq = -1L
                                       consecutiveHits = 0
+                                      lastHitX = -1
                                       lastPeakPct = 0
                                       ocrMenuVisible = false
                                       ocrEscaped = false
@@ -2588,15 +2608,16 @@ jobs:
                                           continue
                                       }
 
-                                      if (elapsed > 2200L && (ocrEscaped || ocrMenuVisible)) {
+                                      // Kiểm tra sớm từ 1.2s: nếu bấm CÂU bị hụt (menu còn hiện) -> quăng lại ngay, không đứng đơ!
+                                      if (elapsed > 1200L && (ocrEscaped || ocrMenuVisible)) {
                                           failedCastCount = if (ocrMenuVisible) failedCastCount + 1 else 0
-                                          updateStatus("Cần đã thu lên -> Quăng lại!")
+                                          updateStatus("Cần chưa thả -> Quăng lại ngay!")
                                           Thread.sleep(80)
                                           state = BotState.CASTING
                                           continue
                                       }
-                                      val ocrGap = if (ecoMode || batteryTempC >= 40.5f) 2400L else 1600L
-                                      if (now - lastOcrTrigger > ocrGap && elapsed > 1800L) {
+                                      val ocrGap = if (ecoMode || batteryTempC >= 40.5f) 2200L else 1300L
+                                      if (now - lastOcrTrigger > ocrGap && elapsed > 1000L) {
                                           lastOcrTrigger = now
                                           triggerAsyncOcrCheck(alsoFindCollect = false)
                                       }
@@ -2611,16 +2632,25 @@ jobs:
                                           synchronized(roiLock) {
                                               System.arraycopy(latestRoiGrid, 0, roiWorkBuf, 0, roiWorkBuf.size)
                                           }
-                                          val score = twoPartDetector.detectPct(roiWorkBuf)
+                                          val res = twoPartDetector.detect(roiWorkBuf)
+                                          val score = res.score
                                           if (score > lastPeakPct) lastPeakPct = score
 
                                           if (score >= aiThresholdPct) {
-                                              consecutiveHits++
+                                              // Stationary-X: dấu ! thật đứng yên theo trục X; người chạy ngang dịch X > 4px sẽ bị loại
+                                              if (lastHitX == -1 || abs(res.centerX - lastHitX) <= 4) {
+                                                  consecutiveHits++
+                                              } else {
+                                                  consecutiveHits = 1
+                                              }
+                                              lastHitX = res.centerX
                                           } else {
                                               consecutiveHits = 0
+                                              lastHitX = -1
                                           }
 
-                                          val instantHit = score >= (aiThresholdPct + 12).coerceAtMost(82)
+                                          // Chỉ cho giật 1 khung khi đủ 2 mảnh (!) rõ nét; khối dọc đơn lẻ bắt buộc đứng yên >= 2 khung
+                                          val instantHit = res.hasTwoPart && score >= (aiThresholdPct + 14).coerceAtMost(84)
                                           if (instantHit || consecutiveHits >= 2) {
                                               updateStatus("THẤY ! ($score%) -> GIẬT NGAY!", Color.parseColor("#2E7D32"))
                                               state = BotState.REELING
@@ -2649,7 +2679,7 @@ jobs:
                                       var escaped = false
                                       var attempt = 0
                                       var cardSnap: MenuSnapshot? = null
-                                      val maxCollectWait = if (giantFightEnabled) 2200L else 3800L
+                                      val maxCollectWait = if (giantFightEnabled) 2200L else 3600L
 
                                       while (isRunning && SystemClock.elapsedRealtime() - waitStart < maxCollectWait) {
                                           attempt++
@@ -2692,7 +2722,6 @@ jobs:
                                           waitCardCloseAndNext(cardSnap)
                                           state = BotState.CASTING
                                       } else if (!escaped && giantFightEnabled) {
-                                          // Kiểm tra nhanh toàn màn hình xem có phải đang ở chế độ Kéo Co Cá Khổng Lồ B6 không
                                           val fullCrop = grabCrop(0, 0, screenW, screenH, step = 2, waitMs = 110L)
                                           var enterGiant = false
                                           if (fullCrop != null) {
@@ -2724,7 +2753,6 @@ jobs:
                                   }
 
                                   BotState.GIANT_FIGHT -> {
-                                      // Chế độ Kéo Co Cá Khổng Lồ (Bóng 6 Giga): bấm đơn 1 phát mỗi khi có ! (khóa nhịp 950ms chống đứt dây)
                                       updateStatus("🦈 CÁ KHỔNG LỒ B6 -> Kéo co!", Color.parseColor("#D84315"))
                                       twoPartDetector.reset()
                                       ocrCollectItem = null
@@ -2737,10 +2765,9 @@ jobs:
                                       var lastFightSeq = -1L
                                       var pullCount = 0
 
-                                      while (isRunning && SystemClock.elapsedRealtime() - fightStart < 65_000L) {
+                                      while (isRunning && SystemClock.elapsedRealtime() - fightStart < 60_000L) {
                                           val fNow = SystemClock.elapsedRealtime()
 
-                                          // 1. Kiểm tra kết quả OCR ngầm: cá lên bờ (Bảo quản) hoặc đã kết thúc
                                           val colItem = ocrCollectItem
                                           if (colItem != null) {
                                               ocrCollectItem = null
@@ -2756,31 +2783,23 @@ jobs:
                                               break
                                           }
 
-                                          // 2. Quét OCR ngầm mỗi 680ms không chặn luồng bắt !
                                           if (fNow - lastFightOcrMs >= 680L) {
                                               lastFightOcrMs = fNow
                                               triggerAsyncOcrCheck(alsoFindCollect = true)
                                           }
 
-                                          // 3. Bắt dấu ! lặp lại trong lúc kéo co -> Bấm đơn 1 phát (cooldown 950ms chống đứt dây)
                                           val curSeq = roiFrameSeq.get()
                                           if (hasRoiFrame && curSeq != lastFightSeq) {
                                               lastFightSeq = curSeq
                                               synchronized(roiLock) {
                                                   System.arraycopy(latestRoiGrid, 0, roiWorkBuf, 0, roiWorkBuf.size)
                                               }
-                                              val score = twoPartDetector.detectPct(roiWorkBuf)
-                                              if (score >= aiThresholdPct && fNow - lastPullMs >= 950L) {
+                                              val res = twoPartDetector.detect(roiWorkBuf)
+                                              if (res.score >= aiThresholdPct && fNow - lastPullMs >= 950L) {
                                                   pullCount++
                                                   lastPullMs = fNow
                                                   tapDotCenter(reelDot)
-                                                  updateStatus("🦈 Kéo B6 #$pullCount (! $score%)", Color.parseColor("#D84315"))
-                                              } else if (fNow - lastPullMs >= 2600L) {
-                                                  // 1 nhịp duy trì nhẹ nếu cá đang choáng / camera lệch khỏi ô đỏ
-                                                  pullCount++
-                                                  lastPullMs = fNow
-                                                  tapDotCenter(reelDot)
-                                                  updateStatus("🦈 Giữ dây B6 #$pullCount", Color.parseColor("#E65100"))
+                                                  updateStatus("🦈 Kéo B6 #$pullCount (! ${res.score}%)", Color.parseColor("#D84315"))
                                               }
                                           }
                                           Thread.sleep(12L)
@@ -2928,13 +2947,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v12.4 All-Fish"
+                      text = "FishBot v12.5 Anti-Run"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Tự động nhận diện & kéo co Cá Khổng Lồ Bóng 6 (🦈 B6: BẬT) bằng giật đơn chống đứt dây\n• Giữ nguyên 100% lõi bắt ! ổn định, Auto-Relearn BG chống kẹt M:0% & thu hoạch nhanh v12.3\n• Treo đêm Immortal-AFK không tự tắt + chạy mượt khi cắm sạc 67W."
+                      text = "• Khóa X tĩnh + Chặn mép ô đỏ: người chạy hay đồ vật quét qua không làm nhảy/giật nhầm\n• Chống đơ sau Bảo quản: chờ đóng thẻ ổn định + quét lại menu sớm 1.2s nếu quăng hụt\n• Giữ nguyên lõi bắt ! ổn định, Auto-Relearn BG & treo đêm Immortal-AFK."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 10, 0, 18)
@@ -2966,7 +2985,7 @@ jobs:
                   }
 
                   val btnAccess = Button(this).apply {
-                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v12.4)"
+                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v12.5)"
                       setOnClickListener {
                           startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                       }
@@ -2984,7 +3003,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "3. Khởi động Bảng điều khiển v12.4"
+                      text = "3. Khởi động Bảng điều khiển v12.5"
                       setOnClickListener {
                           prefs.edit().putString("gemini_api_key", apiInput.text.toString().trim()).apply()
                           if (!Settings.canDrawOverlays(this@MainActivity)) {
@@ -3030,8 +3049,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v12.4 All-Fish
+      - name: Upload APK v12.5 Anti-Run
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v12.4-ALLFISH
+          name: PlayTogether-FishBot-v12.5-ANTIRUN
           path: app/build/outputs/apk/debug/app-debug.apk
