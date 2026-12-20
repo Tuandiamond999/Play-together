@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v12.6 Store-Lock (Fix Merged OCR + Fresh Cache + Fallback Store)
+name: Build Play Together Fishing Bot v12.7 (Fix Android 14 VirtualDisplay Freeze + ImageReader Stall)
 
 on:
   push:
@@ -39,7 +39,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v12.6 Store-Lock
+      - name: Generate Android Project v12.7
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -62,7 +62,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV126"
+          rootProject.name = "PlayTogetherBotV127"
           include ':app'
           EOF
 
@@ -93,8 +93,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 126
-                  versionName "12.6-STORELOCK"
+                  versionCode 127
+                  versionName "12.7-STABLE"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -130,8 +130,8 @@ jobs:
 
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
-              <string name="app_name">FishBot v12.6</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v12.6 Store-Lock</string>
+              <string name="app_name">FishBot v12.7</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v12.7 Stable</string>
           </resources>
           EOF
 
@@ -824,7 +824,6 @@ jobs:
                               val norm = normalizeText(line.text)
                               if (norm.isNotEmpty()) {
                                   items.add(OcrItem(line.text, norm, realCx, realCy))
-                                  // Nếu ML Kit gộp "Khoe" + "Bảo quản" cùng 1 dòng -> bóc riêng tọa độ từng từ để không bị lọc nhầm!
                                   if ((norm.contains("khoe") || norm.contains("chia se") || norm.contains("ban")) &&
                                       (norm.contains("quan") || norm.contains("bao") || norm.contains("luu") || norm.contains("tru") || norm.contains("nhan"))) {
                                       for (el in line.elements) {
@@ -1282,7 +1281,6 @@ jobs:
               private var cachedHalfH = 0
               @Volatile private var lastHalfCacheMs = 0L
 
-              // Lưu tọa độ nút Bảo quản làm dự phòng cuối cùng (chỉ bấm khi OCR quá 3s chưa thấy chữ nhưng thẻ cá vẫn đang mở)
               @Volatile private var lastStoreValid = false
               @Volatile private var lastStoreX = 0f
               @Volatile private var lastStoreY = 0f
@@ -1290,7 +1288,6 @@ jobs:
               private val frameCounter = AtomicInteger(0)
               @Volatile private var lastCaptureMs = 0L
               @Volatile private var currentFps = 0
-              @Volatile private var zeroFpsSeconds = 0
               @Volatile private var projectionAlive = false
 
               @Volatile private var roiScreenX = 0
@@ -1344,21 +1341,6 @@ jobs:
                           twoPartDetector.reset()
                       }
                       prevChargingState = isCharging
-
-                      if (isRunning && projectionAlive) {
-                          if (currentFps == 0) {
-                              zeroFpsSeconds++
-                              if (zeroFpsSeconds >= 4) {
-                                  zeroFpsSeconds = 0
-                                  initOrResizeDisplay(forceRecreate = true)
-                                  twoPartDetector.reset()
-                              }
-                          } else {
-                              zeroFpsSeconds = 0
-                          }
-                      } else {
-                          zeroFpsSeconds = 0
-                      }
 
                       val now = SystemClock.elapsedRealtime()
 
@@ -1585,7 +1567,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v12.6 Store-Lock sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v12.7 Stable sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1731,9 +1713,9 @@ jobs:
                           val hasJobs = pendingCropJobs.isNotEmpty()
                           val minInterval = when {
                               isWaitingBite -> if (ecoMode || batteryTempC >= 40.5f) 40L else 28L
-                              else -> 0L // Không bỏ qua khung cuối lúc thẻ cá sắp đứng yên!
+                              else -> 35L
                           }
-                          if (minInterval > 0L && nowMs - lastCaptureMs < minInterval && !hasJobs) return@setOnImageAvailableListener
+                          if (nowMs - lastCaptureMs < minInterval && !hasJobs) return@setOnImageAvailableListener
                           lastCaptureMs = nowMs
 
                           val plane = image.planes[0]
@@ -1817,8 +1799,8 @@ jobs:
                               }
                           }
 
-                          // Cập nhật halfCache trên MỌI khung khi đang thu hoạch/thả cần -> tuyệt đối không bao giờ đọc khung cũ!
-                          if (!isWaitingBite || nowMs - lastHalfCacheMs >= 450L) {
+                          val cacheGap = if (isWaitingBite) 480L else 120L
+                          if (nowMs - lastHalfCacheMs >= cacheGap) {
                               lastHalfCacheMs = nowMs
                               updateHalfCacheFromPlane(buffer, rowStride, pixelStride, bufLimit)
                           }
@@ -1853,7 +1835,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV126",
+                      "FishBotV127",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1934,17 +1916,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v126"
+                  val channelId = "fish_bot_v127"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v12.6 Store-Lock", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v12.7 Stable", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v12.6 Store-Lock")
-                      .setContentText("Tách từ OCR + Fresh Cache + Dự phòng nút Bảo quản")
+                      .setContentTitle("FishBot v12.7 Stable")
+                      .setContentText("Vá lỗi tự hủy VirtualDisplay trên Android 14 • Chống đơ M:0%")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(126, notif)
+                  startForeground(127, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -2710,7 +2692,6 @@ jobs:
 
                                       while (isRunning && SystemClock.elapsedRealtime() - waitStart < maxCollectWait) {
                                           attempt++
-                                          // Xen kẽ độ phân giải gốc (step=1) ở dải nút dưới cùng để đọc cực nét, không bị gộp dòng
                                           val sharpPass = (attempt % 2 == 1)
                                           val crop = if (sharpPass) {
                                               grabCrop(
@@ -2788,7 +2769,6 @@ jobs:
                                           }
                                           state = if (enterGiant) BotState.GIANT_FIGHT else BotState.CASTING
                                       } else if (!escaped && lastStoreValid) {
-                                          // Chốt dự phòng cuối cùng: nếu thẻ cá vẫn đang mở (menu không hiện) -> bấm tọa độ Bảo quản đã lưu
                                           val checkCrop = grabCrop((screenW * 0.50f).toInt(), 0, screenW, (screenH * 0.45f).toInt(), step = 2, waitMs = 95L)
                                           var menuUp = false
                                           if (checkCrop != null) {
@@ -3006,13 +2986,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v12.6 Store-Lock"
+                      text = "FishBot v12.7 Stable"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Vá triệt để lỗi không bấm Bảo quản / Lưu trữ sau vài con cá\n• Tách từ OCR chống gộp 'Khoe Bảo quản' + cập nhật khung cuối 100% + dự phòng tọa độ\n• Giữ nguyên lõi bắt ! ổn định, chống người chạy ngang & treo đêm Immortal-AFK."
+                      text = "• Vá triệt để lỗi tự hủy VirtualDisplay trên Android 14 (nguyên nhân đơ M:0% sau vài con)\n• Khôi phục nhịp ImageReader an toàn (35ms) chống nghẽn khung hình\n• Giữ nguyên lõi bắt ! ổn định, tách từ OCR Bảo quản & treo đêm Immortal-AFK."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 10, 0, 18)
@@ -3044,7 +3024,7 @@ jobs:
                   }
 
                   val btnAccess = Button(this).apply {
-                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v12.6)"
+                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v12.7)"
                       setOnClickListener {
                           startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                       }
@@ -3062,7 +3042,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "3. Khởi động Bảng điều khiển v12.6"
+                      text = "3. Khởi động Bảng điều khiển v12.7"
                       setOnClickListener {
                           prefs.edit().putString("gemini_api_key", apiInput.text.toString().trim()).apply()
                           if (!Settings.canDrawOverlays(this@MainActivity)) {
@@ -3108,8 +3088,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v12.6 Store-Lock
+      - name: Upload APK v12.7 Stable
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v12.6-STORELOCK
+          name: PlayTogether-FishBot-v12.7-STABLE
           path: app/build/outputs/apk/debug/app-debug.apk
