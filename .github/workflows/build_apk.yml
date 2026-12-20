@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v11.0 Ultimate (ZeroCopy 0.5x + 2-Part Geo + Audio + Thermal)
+name: Build Play Together Fishing Bot v11.1 Ultimate (Native ZeroCopy + High-Sensitivity Mark)
 
 on:
   push:
@@ -39,7 +39,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v11.0 Ultimate
+      - name: Generate Android Project v11.1 Ultimate
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -60,7 +60,7 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = "PlayTogetherBotV110"
+          rootProject.name = "PlayTogetherBotV111"
           include ':app'
           EOF
 
@@ -91,8 +91,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 110
-                  versionName "11.0-ULTIMATE"
+                  versionCode 111
+                  versionName "11.1-ULTIMATE"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -128,8 +128,8 @@ jobs:
 
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
-              <string name="app_name">FishBot v11.0</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v11.0 Ultimate</string>
+              <string name="app_name">FishBot v11.1</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v11.1 Ultimate</string>
           </resources>
           EOF
 
@@ -195,10 +195,10 @@ jobs:
           import kotlin.math.abs
 
           /**
-           * Thuật toán Hình học 2 mảnh đồng màu (Bar + Disconnected Dot) chạy trực tiếp trên mảng pixel 64x64 Zero-Copy.
-           * - Tốc độ ~1.5ms/khung, không dùng YOLO nặng CPU -> không lag khi cắm sạc.
-           * - Loại sạch tuyết rơi (chỉ có chấm lẻ), bong bóng chat trắng (mảng trắng liền khối), sóng nước (nằm ngang).
-           * - Bắt trọn mọi màu dấu ! (trắng nhạt, nâu be, hồng phấn, tím nhạt, xanh lá mạ...).
+           * Bộ nhận diện dấu ! v11.1 (Siêu nhạy màu mờ/pastel + Hình học 2 mảnh).
+           * - Hạ ngưỡng tương phản dC > 22 để bắt nhạy cả dấu ! mờ, trắng đục, nâu be nhạt.
+           * - Không ép cứng phải thấy đủ chấm tròn khi dấu mờ; thấy đủ 2 mảnh sẽ cộng điểm thưởng để giật 0ms.
+           * - Chặn sạch bông tuyết nhỏ & bong bóng chat trắng lớn.
            */
           class TwoPartMarkDetector {
               val gSize = 64
@@ -260,26 +260,26 @@ jobs:
                       val b = (p and 0xFF).toFloat()
 
                       val dC = abs(r - bgR[i]) + abs(g - bgG[i]) + abs(b - bgB[i])
-                      if (dC > 42f) {
+                      if (dC > 22f) {
                           mask[i] = 1
                           changedTotal++
-                          if (r > 225f && g > 225f && b > 225f) newWhiteTotal++
+                          if (r > 230f && g > 230f && b > 230f) newWhiteTotal++
                           bgR[i] = bgR[i] * 0.96f + r * 0.04f
                           bgG[i] = bgG[i] * 0.96f + g * 0.04f
                           bgB[i] = bgB[i] * 0.96f + b * 0.04f
                       } else {
-                          bgR[i] = bgR[i] * 0.84f + r * 0.16f
-                          bgG[i] = bgG[i] * 0.84f + g * 0.16f
-                          bgB[i] = bgB[i] * 0.84f + b * 0.16f
+                          bgR[i] = bgR[i] * 0.86f + r * 0.14f
+                          bgG[i] = bgG[i] * 0.86f + g * 0.14f
+                          bgB[i] = bgB[i] * 0.86f + b * 0.14f
                       }
                   }
 
                   warmupFrames++
-                  if (warmupFrames < 5) return 0
+                  if (warmupFrames < 4) return 0
 
-                  // Tự đóng băng 700ms & cân lại nền nếu bong bóng chat trắng hoặc người chơi chạy ngang ô đỏ
-                  if (newWhiteTotal > (area * 7) / 100 || changedTotal > (area * 22) / 100) {
-                      freezeUntilMs = nowMs + 700L
+                  // Tự đóng băng 650ms & cân lại nền nếu bong bóng chat trắng hoặc nhân vật chạy ngang ô đỏ
+                  if (newWhiteTotal > (area * 9) / 100 || changedTotal > (area * 28) / 100) {
+                      freezeUntilMs = nowMs + 650L
                       for (i in 0 until area) {
                           val p = pixels[i]
                           bgR[i] = bgR[i] * 0.45f + ((p shr 16) and 0xFF) * 0.55f
@@ -289,9 +289,9 @@ jobs:
                       return 0
                   }
                   if (nowMs < freezeUntilMs) return 0
-                  if (changedTotal < 24) return 0
+                  if (changedTotal < 16) return 0
 
-                  val blobs = ArrayList<Blob>(8)
+                  val blobs = ArrayList<Blob>(10)
 
                   for (idx in 0 until area) {
                       if (mask[idx].toInt() == 0 || visited[idx].toInt() != 0) continue
@@ -344,7 +344,7 @@ jobs:
                           }
                       }
 
-                      if (count in 3..380) {
+                      if (count in 2..420) {
                           blobs.add(
                               Blob(
                                   count = count,
@@ -362,47 +362,45 @@ jobs:
 
                   var bestScore = 0
 
-                  // Tìm cặp (Thanh dọc phía trên + Chấm tròn tách rời cùng màu ngay phía dưới)
                   for (i in blobs.indices) {
                       val bar = blobs[i]
-                      if (bar.count < 22 || bar.count > 340) continue
-                      if (bar.bw < 2 || bar.bw > 15 || bar.bh < 10 || bar.bh > 45) continue
+                      if (bar.count < 16 || bar.count > 380) continue
+                      if (bar.bw < 2 || bar.bw > 17 || bar.bh < 9 || bar.bh > 48) continue
                       val aspect = bar.bh.toFloat() / bar.bw.toFloat()
-                      if (aspect < 1.70f || aspect > 6.0f) continue
+                      if (aspect < 1.55f || aspect > 6.5f) continue
                       val fillRatio = bar.count.toFloat() / (bar.bw * bar.bh).toFloat()
-                      if (fillRatio < 0.40f) continue
-                      if (bar.whitePct > 80 && bar.bw > 9) continue
+                      if (fillRatio < 0.35f) continue
+                      if (bar.whitePct > 85 && bar.bw > 11) continue
 
                       var matchedDotScore = 0
                       for (j in blobs.indices) {
                           if (i == j) continue
                           val dot = blobs[j]
-                          if (dot.count !in 3..75) continue
-                          if (dot.bw > 12 || dot.bh > 12) continue
+                          if (dot.count !in 2..85) continue
+                          if (dot.bw > 14 || dot.bh > 14) continue
 
-                          // Phải nằm ngay dưới thanh dọc với khe hở rõ ràng (1..10px)
                           val gapY = dot.minY - bar.maxY
-                          if (gapY < 1 || gapY > (bar.bh / 2).coerceAtLeast(8)) continue
+                          if (gapY < 1 || gapY > (bar.bh / 2).coerceAtLeast(9)) continue
 
-                          // Phải thẳng hàng trục X với thanh dọc
                           val alignX = abs(dot.cx - bar.cx)
-                          if (alignX > (bar.bw * 0.9f).coerceAtLeast(4.5f)) continue
+                          if (alignX > (bar.bw * 1.1f).coerceAtLeast(5.5f)) continue
 
-                          // Hai mảnh phải cùng tông màu (loại trừ tuyết rơi tình cờ dưới vệt sóng)
                           val colorDiff = abs(bar.avgR - dot.avgR) + abs(bar.avgG - dot.avgG) + abs(bar.avgB - dot.avgB)
-                          if (colorDiff > 85f) continue
+                          if (colorDiff > 110f) continue
 
-                          val colorBonus = ((85f - colorDiff) * 0.25f).toInt().coerceIn(0, 20)
-                          val contrastBonus = ((bar.avgDelta - 38f) * 0.45f).toInt().coerceIn(0, 35)
-                          val pairScore = (48 + colorBonus + contrastBonus).coerceIn(0, 100)
+                          val colorBonus = ((110f - colorDiff) * 0.20f).toInt().coerceIn(0, 22)
+                          val contrastBonus = ((bar.avgDelta - 20f) * 0.55f).toInt().coerceIn(0, 38)
+                          val pairScore = (44 + colorBonus + contrastBonus).coerceIn(0, 100)
                           if (pairScore > matchedDotScore) matchedDotScore = pairScore
                       }
 
                       if (matchedDotScore > bestScore) {
                           bestScore = matchedDotScore
-                      } else if (aspect >= 2.2f && bar.avgDelta >= 75f && bar.count >= 35) {
-                          // Trường hợp mờ cực mạnh khiến dấu chấm dưới bị chìm nhẹ: chấm điểm mức vừa (chỉ kích hoạt nếu đạt 2 khung)
-                          val barOnlyScore = (28 + ((bar.avgDelta - 70f) * 0.3f).toInt()).coerceIn(0, 52)
+                      } else {
+                          // Nhánh dấu ! mờ / chấm tròn dính liền hoặc chìm nhẹ vào nền nước
+                          val aspectBonus = if (aspect >= 2.0f) 16 else 8
+                          val contrastPart = ((bar.avgDelta - 20f) * 0.65f).toInt().coerceIn(0, 42)
+                          val barOnlyScore = (22 + aspectBonus + contrastPart).coerceIn(0, 78)
                           if (barOnlyScore > bestScore) bestScore = barOnlyScore
                       }
                   }
@@ -424,10 +422,6 @@ jobs:
           import android.os.Build
           import kotlin.math.sqrt
 
-          /**
-           * Cảm biến âm thanh nội bộ tách riêng (Android 10+).
-           * Bắt tiếng "tủm/ting" đột ngột khi cá đớp mồi từ âm thanh bên trong game.
-           */
           class AudioBiteDetector {
               @Volatile private var running = false
               @Volatile private var armed = false
@@ -436,8 +430,6 @@ jobs:
               private var audioRecord: AudioRecord? = null
               private var thread: Thread? = null
               private var baselineRms = 120.0
-
-              fun isSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
               @SuppressLint("MissingPermission")
               fun start(mediaProjection: MediaProjection): Boolean {
@@ -479,7 +471,7 @@ jobs:
                       baselineRms = 120.0
 
                       thread = Thread {
-                          val buf = ShortArray(640) // 40ms mỗi khung
+                          val buf = ShortArray(640)
                           while (running) {
                               val read = rec.read(buf, 0, buf.size)
                               if (read > 0) {
@@ -643,10 +635,6 @@ jobs:
                       .trim()
               }
 
-              /**
-               * Quét OCR trên ảnh 0.5x (tùy chọn cắt vùng dọc yStartRatio..1.0 để nhanh gấp 4 lần)
-               * và tự quy đổi tọa độ trả về sang kích thước màn hình thật.
-               */
               fun scanScaled(
                   bmp: Bitmap,
                   screenW: Int,
@@ -1030,13 +1018,12 @@ jobs:
               private val fishExecutor = Executors.newSingleThreadExecutor()
               private val mainHandler = Handler(Looper.getMainLooper())
 
-              // Bộ đệm Zero-Copy 64x64 cho ô đỏ (~16KB) -> không bao giờ tạo Bitmap 10MB lúc rình !
+              // Bộ đệm Zero-Copy 64x64 cho ô đỏ (~16KB) đọc thẳng từ ByteBuffer gốc
               private val roiLock = Any()
               private val latestRoiGrid = IntArray(64 * 64)
               @Volatile private var hasRoiFrame = false
               @Volatile private var lastFrameTsMs = 0L
 
-              // Chỉ copy khung 0.5x đầy đủ khi OCR / Lọc bóng thật sự yêu cầu
               private val fullFrameLock = Any()
               @Volatile private var requestFullFrame = false
               private var latestFullHalfBmp: Bitmap? = null
@@ -1046,7 +1033,6 @@ jobs:
               @Volatile private var currentFps = 0
               @Volatile private var projectionAlive = false
 
-              // Tọa độ ô đỏ cập nhật nhẹ từ UI thread để đọc thẳng trên luồng chụp không cần gọi getLocationOnScreen()
               @Volatile private var roiScreenX = 0
               @Volatile private var roiScreenY = 0
               @Volatile private var roiScreenW = 120
@@ -1058,8 +1044,8 @@ jobs:
               @Volatile private var autoBait = false
               @Volatile private var ecoMode = false
               @Volatile private var audioMode = false
-              @Volatile private var alert85Enabled = false // Mặc định TẮT để ngủ không rung/báo
-              @Volatile private var aiThresholdPct = 45
+              @Volatile private var alert85Enabled = false
+              @Volatile private var aiThresholdPct = 35
               @Volatile private var lastPeakPct = 0
               private var roiSizeDp = 96
 
@@ -1081,8 +1067,6 @@ jobs:
 
               private var screenW = 1280
               private var screenH = 720
-              private var capW = 640
-              private var capH = 360
               private var densityDpi = 320
               @Volatile private var catchCount = 0
               private var bitesSinceBait = 5
@@ -1092,21 +1076,18 @@ jobs:
                       currentFps = frameCounter.getAndSet(0)
                       readBatteryStats()
 
-                      // Watchdog hồi sinh luồng chụp nếu bị treo > 2.5s (hay gặp lúc cắm sạc HyperOS)
                       val now = System.currentTimeMillis()
                       if (isRunning && projectionAlive && lastFrameTsMs > 0L && now - lastFrameTsMs > 2500L) {
                           lastFrameTsMs = now
                           captureHandler.post { reattachImageReader() }
                       }
 
-                      // Báo pin 85% CHỈ khi người dùng chủ động bật nút 🔔85%: BẬT
                       if (alert85Enabled && isCharging && batteryPct >= 85 && now - lastAlert85Ms > 120_000L) {
                           lastAlert85Ms = now
                           vibrateShort()
                           updateStatus("Pin $batteryPct% -> Có thể rút sạc!", Color.parseColor("#E65100"))
                       }
 
-                      // Anti-Burn-in: nhích nhẹ thanh nổi mỗi 15 phút khi bật 🔋 PIN
                       if (ecoMode && now - lastAntiBurnInMs > 900_000L && ::panelView.isInitialized) {
                           lastAntiBurnInMs = now
                           val shift = if (antiBurnInStep % 2 == 0) dp(4) else -dp(4)
@@ -1273,7 +1254,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v11.0 sẵn sàng (Zero-Copy)$vlmTag", Color.BLACK)
+                      updateStatus("v11.1 sẵn sàng (Siêu nhạy)$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1296,7 +1277,7 @@ jobs:
               }
 
               private fun createConfiguredImageReader(): ImageReader {
-                  val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 3)
+                  val reader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 3)
                   reader.setOnImageAvailableListener({ r ->
                       val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
                       try {
@@ -1314,12 +1295,12 @@ jobs:
                           val pixelStride = plane.pixelStride
                           val rowStride = plane.rowStride
 
-                          // 1. Đọc Zero-Copy 64x64 chỉ vùng ô đỏ trực tiếp từ ByteBuffer (< 0.5ms)
+                          // 1. Zero-Copy đọc thẳng 64x64 pixel ô đỏ từ độ phân giải gốc (sắc nét chấm tròn dấu !, < 0.5ms)
                           val pad = dp(3)
-                          val sx = ((roiScreenX + pad) * capW / screenW.coerceAtLeast(1)).coerceIn(0, capW - 2)
-                          val sy = ((roiScreenY + pad) * capH / screenH.coerceAtLeast(1)).coerceIn(0, capH - 2)
-                          val rw = ((roiScreenW - pad * 2) * capW / screenW.coerceAtLeast(1)).coerceIn(2, capW - sx)
-                          val rh = ((roiScreenH - pad * 2) * capH / screenH.coerceAtLeast(1)).coerceIn(2, capH - sy)
+                          val sx = (roiScreenX + pad).coerceIn(0, screenW - 2)
+                          val sy = (roiScreenY + pad).coerceIn(0, screenH - 2)
+                          val rw = (roiScreenW - pad * 2).coerceIn(2, screenW - sx)
+                          val rh = (roiScreenH - pad * 2).coerceIn(2, screenH - sy)
 
                           val bufLimit = buffer.limit()
                           synchronized(roiLock) {
@@ -1341,26 +1322,31 @@ jobs:
                               hasRoiFrame = true
                           }
 
-                          // 2. Chỉ xuất Bitmap 0.5x toàn màn hình khi OCR hoặc Lọc bóng cá yêu cầu
+                          // 2. Chỉ xuất Bitmap 0.5x khi OCR / Lọc bóng yêu cầu
                           if (requestFullFrame) {
                               requestFullFrame = false
-                              buffer.rewind()
-                              val rowPadding = rowStride - pixelStride * capW
-                              val fullBmp = Bitmap.createBitmap(
-                                  capW + rowPadding / pixelStride,
-                                  capH,
-                                  Bitmap.Config.ARGB_8888
-                              )
-                              fullBmp.copyPixelsFromBuffer(buffer)
-                              val cropped = if (fullBmp.width > capW) {
-                                  val c = Bitmap.createBitmap(fullBmp, 0, 0, capW, capH)
-                                  fullBmp.recycle()
-                                  c
-                              } else fullBmp
-
+                              val halfW = (screenW / 2).coerceAtLeast(320)
+                              val halfH = (screenH / 2).coerceAtLeast(180)
+                              val halfPx = IntArray(halfW * halfH)
+                              for (hy in 0 until halfH) {
+                                  val y = (hy * 2).coerceAtMost(screenH - 1)
+                                  val rowBase = y * rowStride
+                                  val outRow = hy * halfW
+                                  for (hx in 0 until halfW) {
+                                      val x = (hx * 2).coerceAtMost(screenW - 1)
+                                      val off = rowBase + x * pixelStride
+                                      if (off + 2 < bufLimit) {
+                                          val red = buffer.get(off).toInt() and 0xFF
+                                          val grn = buffer.get(off + 1).toInt() and 0xFF
+                                          val blu = buffer.get(off + 2).toInt() and 0xFF
+                                          halfPx[outRow + hx] = (0xFF shl 24) or (red shl 16) or (grn shl 8) or blu
+                                      }
+                                  }
+                              }
+                              val halfBmp = Bitmap.createBitmap(halfPx, halfW, halfH, Bitmap.Config.ARGB_8888)
                               synchronized(fullFrameLock) {
                                   latestFullHalfBmp?.recycle()
-                                  latestFullHalfBmp = cropped
+                                  latestFullHalfBmp = halfBmp
                               }
                           }
 
@@ -1396,30 +1382,24 @@ jobs:
 
                   screenW = w
                   screenH = h
-                  capW = (screenW / 2).coerceAtLeast(320)
-                  capH = (screenH / 2).coerceAtLeast(180)
-                  densityDpi = (dpi / 2).coerceAtLeast(120)
+                  densityDpi = dpi
 
                   val newReader = createConfiguredImageReader()
                   val oldReader = imageReader
                   imageReader = newReader
 
-                  if (virtualDisplay == null) {
-                      virtualDisplay = mediaProjection?.createVirtualDisplay(
-                          "FishBotV110",
-                          capW, capH, densityDpi,
-                          DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                          newReader.surface, null, captureHandler
-                      )
-                      projectionAlive = virtualDisplay != null
-                  } else {
-                      virtualDisplay?.resize(capW, capH, densityDpi)
-                      virtualDisplay?.surface = newReader.surface
-                  }
+                  // Tạo lại VirtualDisplay sạch khi đổi hướng màn hình để tránh lỗi đen hình trên HyperOS
+                  virtualDisplay?.release()
+                  virtualDisplay = mediaProjection?.createVirtualDisplay(
+                      "FishBotV111",
+                      screenW, screenH, densityDpi,
+                      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                      newReader.surface, null, captureHandler
+                  )
+                  projectionAlive = virtualDisplay != null
                   oldReader?.close()
               }
 
-              // Lấy ảnh 0.5x theo yêu cầu (không lãng phí RAM lúc rình !)
               private fun grabHalfFullFrame(timeoutMs: Long = 220L): Bitmap? {
                   requestFullFrame = true
                   val deadline = System.currentTimeMillis() + timeoutMs
@@ -1445,17 +1425,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v110"
+                  val channelId = "fish_bot_v111"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v11.0 Ultimate", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v11.1 Ultimate", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v11.0 Ultimate")
-                      .setContentText("Zero-Copy 0.5x + Hình học 2 mảnh + Bảo vệ nhiệt pin")
+                      .setContentTitle("FishBot v11.1 Ultimate")
+                      .setContentText("Zero-Copy gốc + Siêu nhạy dấu ! mờ + Bảo vệ nhiệt pin")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(110, notif)
+                  startForeground(111, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int): WindowManager.LayoutParams {
@@ -1523,7 +1503,7 @@ jobs:
 
               private fun setupOverlays() {
                   val lp = getSharedPreferences("fishbot_layout", Context.MODE_PRIVATE)
-                  aiThresholdPct = lp.getInt("thresh", 45).coerceIn(20, 90)
+                  aiThresholdPct = lp.getInt("thresh", 35).coerceIn(15, 90)
                   roiSizeDp = lp.getInt("roi_dp", 96).coerceIn(52, 150)
 
                   panelView = LinearLayout(this).apply {
@@ -1567,7 +1547,7 @@ jobs:
                       setPadding(0, dp(1), 0, dp(1))
                       layoutParams = LinearLayout.LayoutParams(dp(30), dp(22))
                       setOnClickListener {
-                          aiThresholdPct = (aiThresholdPct - 5).coerceAtLeast(20)
+                          aiThresholdPct = (aiThresholdPct - 5).coerceAtLeast(15)
                           threshText.text = "Ng: $aiThresholdPct%"
                           saveLayoutPrefs()
                       }
@@ -1900,7 +1880,6 @@ jobs:
                           try {
                               val now = System.currentTimeMillis()
 
-                              // Bảo vệ nhiệt độ pin (Thermal Guard)
                               if (batteryTempC >= 45.5f) {
                                   updateStatus("DỪNG AN TOÀN: Pin nóng ${batteryTempC.toInt()}°C!", Color.RED)
                                   isRunning = false
@@ -1935,7 +1914,6 @@ jobs:
                                               Thread.sleep(750)
                                           }
                                       }
-                                      // Bấm đúng tọa độ X góc trên phải bảng Chọn mồi (86.1% x 7.2%)
                                       tapPoint(screenW * 0.861f, screenH * 0.072f)
                                       Thread.sleep(420)
 
@@ -1961,10 +1939,8 @@ jobs:
 
                                       updateStatus("Quăng cần... (Cá: $catchCount)")
                                       tapDotCenter(castDot)
-                                      // Quăng nhanh 420ms -> vào rình ngay không bị OCR chặn
                                       Thread.sleep(420)
 
-                                      // Chỉ quét OCR kiểm tra lỗi/sửa cần khi lượt trước báo chưa thả được cần
                                       if (failedCastCount > 0) {
                                           val checkBmp = grabHalfFullFrame(250L)
                                           if (checkBmp != null) {
@@ -2026,7 +2002,6 @@ jobs:
                                           continue
                                       }
 
-                                      // Bật vũ trang cảm biến âm thanh sau 1.2s (bỏ qua tiếng quăng phao)
                                       if (audioMode && elapsed in 1200L..1400L) {
                                           audioDetector.arm(true)
                                       }
@@ -2074,8 +2049,7 @@ jobs:
                                               consecutiveHits = 0
                                           }
 
-                                          // Khớp 2 mảnh rõ nét (score >= Ng + 20) -> giật NGAY lập tức 0ms; mức vừa -> chờ 2 khung (~35ms)
-                                          val instantHit = score >= (aiThresholdPct + 20).coerceAtMost(85)
+                                          val instantHit = score >= (aiThresholdPct + 18).coerceAtMost(82)
                                           if (instantHit || consecutiveHits >= 2) {
                                               updateStatus("THẤY ! ($score%) -> GIẬT NGAY!")
                                               state = BotState.REELING
@@ -2104,7 +2078,6 @@ jobs:
                                       while (isRunning && System.currentTimeMillis() - waitStart < 3800L) {
                                           val bmp = grabHalfFullFrame(200L)
                                           if (bmp != null) {
-                                              // Chỉ quét nửa dưới màn hình (0.48..1.0) trên ảnh 0.5x -> OCR siêu nhanh ~90ms
                                               val items = ocrHelper?.scanScaled(bmp, screenW, screenH, getPanelExcludeRect(), 0.48f) ?: emptyList()
                                               bmp.recycle()
                                               val collectItem = ocrHelper?.findCollectOrRewardButton(items, screenH)
@@ -2263,13 +2236,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v11.0 Ultimate"
+                      text = "FishBot v11.1 Ultimate"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Zero-Copy 0.5x + Watchdog: mượt & mát khi cắm sạc, không còn tịt 0%\n• Hình học 2 mảnh đồng màu: loại tuyết & bong bóng chat, giật ~2ms\n• Quăng cần & thu hoạch siêu tốc + Tự lưu tọa độ các chấm\n• Tách riêng nút 🔊 ÂM, 🔋 PIN (chống lưu ảnh) & 🔔85% (mặc định tắt khi ngủ)."
+                      text = "• Zero-Copy độ phân giải gốc: sắc nét chấm tròn dấu !, không đen màn hình\n• Siêu nhạy dấu ! mờ/nhạt màu (dC > 22) + Chặn tuyết & bong bóng chat\n• Quăng cần & thu hoạch siêu tốc + Tự lưu tọa độ các chấm\n• Tách riêng nút 🔊 ÂM, 🔋 PIN (chống lưu ảnh) & 🔔85% (mặc định tắt)."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 10, 0, 18)
@@ -2301,7 +2274,7 @@ jobs:
                   }
 
                   val btnAccess = Button(this).apply {
-                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v11.0)"
+                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v11.1)"
                       setOnClickListener {
                           startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                       }
@@ -2319,7 +2292,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "3. Khởi động Bảng điều khiển v11.0"
+                      text = "3. Khởi động Bảng điều khiển v11.1"
                       setOnClickListener {
                           prefs.edit().putString("gemini_api_key", apiInput.text.toString().trim()).apply()
                           if (!Settings.canDrawOverlays(this@MainActivity)) {
@@ -2365,8 +2338,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v11.0 Ultimate
+      - name: Upload APK v11.1 Ultimate
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v11.0-ULTIMATE
+          name: PlayTogether-FishBot-v11.1-ULTIMATE
           path: app/build/outputs/apk/debug/app-debug.apk
