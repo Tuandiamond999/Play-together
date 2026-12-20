@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v12.5 (Anti-Run Stationary-X + Safe-Cast Fix)
+name: Build Play Together Fishing Bot v12.6 Store-Lock (Fix Merged OCR + Fresh Cache + Fallback Store)
 
 on:
   push:
@@ -39,7 +39,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v12.5
+      - name: Generate Android Project v12.6 Store-Lock
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -62,7 +62,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV125"
+          rootProject.name = "PlayTogetherBotV126"
           include ':app'
           EOF
 
@@ -93,8 +93,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 125
-                  versionName "12.5-ANTIRUN"
+                  versionCode 126
+                  versionName "12.6-STORELOCK"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -130,8 +130,8 @@ jobs:
 
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
-              <string name="app_name">FishBot v12.5</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v12.5 Anti-Run</string>
+              <string name="app_name">FishBot v12.6</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v12.6 Store-Lock</string>
           </resources>
           EOF
 
@@ -205,12 +205,6 @@ jobs:
               val centerX: Int
           )
 
-          /**
-           * Lõi nhận diện dấu ! v12.5 Anti-Run:
-           * - Chặn vật thể chạm mép trái/phải ô đỏ (người/đồ vật từ ngoài quét vào).
-           * - Trả về tọa độ centerX & cờ hasTwoPart để khóa Stationary-X (chống người chạy ngang).
-           * - Giữ nguyên độ nhạy bắt dấu ! và Auto-Relearn BG chống kẹt M:0%.
-           */
           class TwoPartMarkDetector {
               val gSize = 64
               private val area = gSize * gSize
@@ -370,7 +364,6 @@ jobs:
                       }
                   }
 
-                  // Chặn vật thể/người chạy từ ngoài mép trái/phải quét vào ô đỏ
                   if (minX <= 1 || maxX >= gSize - 2) return zero
 
                   val bh = maxY - minY + 1
@@ -831,6 +824,21 @@ jobs:
                               val norm = normalizeText(line.text)
                               if (norm.isNotEmpty()) {
                                   items.add(OcrItem(line.text, norm, realCx, realCy))
+                                  // Nếu ML Kit gộp "Khoe" + "Bảo quản" cùng 1 dòng -> bóc riêng tọa độ từng từ để không bị lọc nhầm!
+                                  if ((norm.contains("khoe") || norm.contains("chia se") || norm.contains("ban")) &&
+                                      (norm.contains("quan") || norm.contains("bao") || norm.contains("luu") || norm.contains("tru") || norm.contains("nhan"))) {
+                                      for (el in line.elements) {
+                                          val eb = el.boundingBox ?: continue
+                                          val en = normalizeText(el.text)
+                                          if (en == "quan" || en == "bao" || en == "luu" || en == "tru" || en == "nhan" || en == "store" || en == "keep") {
+                                              val ex = offsetX + eb.exactCenterX() * step
+                                              val ey = offsetY + eb.exactCenterY() * step
+                                              if (excludeScreenRect == null || !excludeScreenRect.contains(ex.toInt(), ey.toInt())) {
+                                                  items.add(OcrItem(el.text, en, ex, ey))
+                                              }
+                                          }
+                                      }
+                                  }
                               }
                           }
                       }
@@ -838,6 +846,19 @@ jobs:
                   } catch (_: Exception) {
                       emptyList()
                   }
+              }
+
+              fun isStoreFishButton(item: OcrItem): Boolean {
+                  val n = item.norm
+                  return n.contains("bao quan") ||
+                      n.contains("baoquan") ||
+                      n.contains("ao quan") ||
+                      n.contains("bao qu") ||
+                      n.contains("luu tru") ||
+                      n.contains("luutru") ||
+                      n == "quan" ||
+                      n == "store" ||
+                      n == "keep"
               }
 
               fun findCollectOrRewardButton(items: List<OcrItem>, screenH: Int): OcrItem? {
@@ -849,6 +870,8 @@ jobs:
                           n.contains("baoquan") ||
                           n.contains("ao quan") ||
                           n.contains("bao qu") ||
+                          n.contains("luu tru") ||
+                          n.contains("luutru") ||
                           (n.contains("quan") && n.length <= 12) ||
                           n == "nhan" || n.contains("nhan ngay") || n.contains("nhan qua") ||
                           n.contains("xac nhan") || n == "ok" || n.contains("dong y") ||
@@ -1075,7 +1098,7 @@ jobs:
               ) {
                   val jitterX = Random.nextInt(-3, 4).toFloat()
                   val jitterY = Random.nextInt(-3, 4).toFloat()
-                  val duration = if (chargingMode) Random.nextLong(35L, 50L) else Random.nextLong(20L, 34L)
+                  val duration = if (chargingMode) Random.nextLong(35L, 50L) else Random.nextLong(22L, 36L)
                   val tx = (x + jitterX).coerceAtLeast(5f)
                   val ty = (y + jitterY).coerceAtLeast(5f)
 
@@ -1258,6 +1281,11 @@ jobs:
               private var cachedHalfW = 0
               private var cachedHalfH = 0
               @Volatile private var lastHalfCacheMs = 0L
+
+              // Lưu tọa độ nút Bảo quản làm dự phòng cuối cùng (chỉ bấm khi OCR quá 3s chưa thấy chữ nhưng thẻ cá vẫn đang mở)
+              @Volatile private var lastStoreValid = false
+              @Volatile private var lastStoreX = 0f
+              @Volatile private var lastStoreY = 0f
 
               private val frameCounter = AtomicInteger(0)
               @Volatile private var lastCaptureMs = 0L
@@ -1557,7 +1585,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v12.5 Anti-Run sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v12.6 Store-Lock sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1703,9 +1731,9 @@ jobs:
                           val hasJobs = pendingCropJobs.isNotEmpty()
                           val minInterval = when {
                               isWaitingBite -> if (ecoMode || batteryTempC >= 40.5f) 40L else 28L
-                              else -> if (ecoMode || batteryTempC >= 40.5f) 36L else 24L
+                              else -> 0L // Không bỏ qua khung cuối lúc thẻ cá sắp đứng yên!
                           }
-                          if (nowMs - lastCaptureMs < minInterval && !hasJobs) return@setOnImageAvailableListener
+                          if (minInterval > 0L && nowMs - lastCaptureMs < minInterval && !hasJobs) return@setOnImageAvailableListener
                           lastCaptureMs = nowMs
 
                           val plane = image.planes[0]
@@ -1789,8 +1817,8 @@ jobs:
                               }
                           }
 
-                          val cacheGap = if (isWaitingBite) 480L else 60L
-                          if (nowMs - lastHalfCacheMs >= cacheGap) {
+                          // Cập nhật halfCache trên MỌI khung khi đang thu hoạch/thả cần -> tuyệt đối không bao giờ đọc khung cũ!
+                          if (!isWaitingBite || nowMs - lastHalfCacheMs >= 450L) {
                               lastHalfCacheMs = nowMs
                               updateHalfCacheFromPlane(buffer, rowStride, pixelStride, bufLimit)
                           }
@@ -1825,7 +1853,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV125",
+                      "FishBotV126",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1906,17 +1934,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v125"
+                  val channelId = "fish_bot_v126"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v12.5 Anti-Run", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v12.6 Store-Lock", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v12.5 Anti-Run")
-                      .setContentText("Khóa X tĩnh chống người chạy • Chống đơ sau Bảo quản")
+                      .setContentTitle("FishBot v12.6 Store-Lock")
+                      .setContentText("Tách từ OCR + Fresh Cache + Dự phòng nút Bảo quản")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(125, notif)
+                  startForeground(126, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -2378,7 +2406,6 @@ jobs:
 
               private fun waitCardCloseAndNext(cardSnap: MenuSnapshot?) {
                   catchCount++
-                  // Chờ thẻ cá đóng hẳn (tối thiểu 240ms) để bấm CÂU không bị hụt và Menu-Diff không báo ảo
                   Thread.sleep(160)
                   if (cardSnap != null) {
                       val closeEnd = SystemClock.elapsedRealtime() + 300L
@@ -2520,6 +2547,9 @@ jobs:
 
                                               if (keepItem != null) {
                                                   updateStatus("OCR bấm '${keepItem.raw}'")
+                                                  if (ocrHelper?.isStoreFishButton(keepItem) == true) {
+                                                      lastStoreX = keepItem.cx; lastStoreY = keepItem.cy; lastStoreValid = true
+                                                  }
                                                   tapPoint(keepItem.cx, keepItem.cy)
                                                   Thread.sleep(260)
                                                   failedCastCount = 0
@@ -2608,7 +2638,6 @@ jobs:
                                           continue
                                       }
 
-                                      // Kiểm tra sớm từ 1.2s: nếu bấm CÂU bị hụt (menu còn hiện) -> quăng lại ngay, không đứng đơ!
                                       if (elapsed > 1200L && (ocrEscaped || ocrMenuVisible)) {
                                           failedCastCount = if (ocrMenuVisible) failedCastCount + 1 else 0
                                           updateStatus("Cần chưa thả -> Quăng lại ngay!")
@@ -2637,7 +2666,6 @@ jobs:
                                           if (score > lastPeakPct) lastPeakPct = score
 
                                           if (score >= aiThresholdPct) {
-                                              // Stationary-X: dấu ! thật đứng yên theo trục X; người chạy ngang dịch X > 4px sẽ bị loại
                                               if (lastHitX == -1 || abs(res.centerX - lastHitX) <= 4) {
                                                   consecutiveHits++
                                               } else {
@@ -2649,7 +2677,6 @@ jobs:
                                               lastHitX = -1
                                           }
 
-                                          // Chỉ cho giật 1 khung khi đủ 2 mảnh (!) rõ nét; khối dọc đơn lẻ bắt buộc đứng yên >= 2 khung
                                           val instantHit = res.hasTwoPart && score >= (aiThresholdPct + 14).coerceAtMost(84)
                                           if (instantHit || consecutiveHits >= 2) {
                                               updateStatus("THẤY ! ($score%) -> GIẬT NGAY!", Color.parseColor("#2E7D32"))
@@ -2669,7 +2696,7 @@ jobs:
                                       tapDotCenter(reelDot)
                                       bitesSinceBait++
                                       failedCastCount = 0
-                                      Thread.sleep(340)
+                                      Thread.sleep(360)
                                       state = BotState.COLLECTING
                                   }
 
@@ -2679,19 +2706,31 @@ jobs:
                                       var escaped = false
                                       var attempt = 0
                                       var cardSnap: MenuSnapshot? = null
-                                      val maxCollectWait = if (giantFightEnabled) 2200L else 3600L
+                                      val maxCollectWait = if (giantFightEnabled) 2400L else 3400L
 
                                       while (isRunning && SystemClock.elapsedRealtime() - waitStart < maxCollectWait) {
                                           attempt++
-                                          val yStart = if (attempt % 3 == 0) 0.40f else 0.55f
-                                          val crop = grabCrop(
-                                              (screenW * 0.12f).toInt(),
-                                              (screenH * yStart).toInt(),
-                                              (screenW * 0.96f).toInt(),
-                                              screenH,
-                                              step = 2,
-                                              waitMs = 110L
-                                          )
+                                          // Xen kẽ độ phân giải gốc (step=1) ở dải nút dưới cùng để đọc cực nét, không bị gộp dòng
+                                          val sharpPass = (attempt % 2 == 1)
+                                          val crop = if (sharpPass) {
+                                              grabCrop(
+                                                  (screenW * 0.28f).toInt(),
+                                                  (screenH * 0.62f).toInt(),
+                                                  (screenW * 0.96f).toInt(),
+                                                  (screenH * 0.96f).toInt(),
+                                                  step = 1,
+                                                  waitMs = 95L
+                                              )
+                                          } else {
+                                              grabCrop(
+                                                  (screenW * 0.12f).toInt(),
+                                                  (screenH * 0.42f).toInt(),
+                                                  (screenW * 0.96f).toInt(),
+                                                  screenH,
+                                                  step = 2,
+                                                  waitMs = 95L
+                                              )
+                                          }
 
                                           if (crop != null) {
                                               val items = try {
@@ -2707,6 +2746,11 @@ jobs:
                                                   break
                                               }
                                               if (collectItem != null) {
+                                                  if (ocrHelper?.isStoreFishButton(collectItem) == true) {
+                                                      lastStoreX = collectItem.cx
+                                                      lastStoreY = collectItem.cy
+                                                      lastStoreValid = true
+                                                  }
                                                   cardSnap = snapshotMenu()
                                                   updateStatus("Bấm '${collectItem.raw}'")
                                                   tapPoint(collectItem.cx, collectItem.cy)
@@ -2742,11 +2786,26 @@ jobs:
                                                   enterGiant = true
                                               }
                                           }
-                                          if (enterGiant) {
-                                              state = BotState.GIANT_FIGHT
-                                          } else {
-                                              state = BotState.CASTING
+                                          state = if (enterGiant) BotState.GIANT_FIGHT else BotState.CASTING
+                                      } else if (!escaped && lastStoreValid) {
+                                          // Chốt dự phòng cuối cùng: nếu thẻ cá vẫn đang mở (menu không hiện) -> bấm tọa độ Bảo quản đã lưu
+                                          val checkCrop = grabCrop((screenW * 0.50f).toInt(), 0, screenW, (screenH * 0.45f).toInt(), step = 2, waitMs = 95L)
+                                          var menuUp = false
+                                          if (checkCrop != null) {
+                                              val items = try {
+                                                  ocrHelper?.scanCrop(checkCrop.bmp, checkCrop.offsetX, checkCrop.offsetY, checkCrop.step, getPanelExcludeRect(), 800L) ?: emptyList()
+                                              } finally {
+                                                  checkCrop.bmp.recycle()
+                                              }
+                                              menuUp = ocrHelper?.isTopRightMenuVisible(items, screenW, screenH) == true
                                           }
+                                          if (!menuUp) {
+                                              val snap = snapshotMenu()
+                                              updateStatus("Dự phòng bấm Bảo quản")
+                                              tapPoint(lastStoreX, lastStoreY)
+                                              waitCardCloseAndNext(snap)
+                                          }
+                                          state = BotState.CASTING
                                       } else {
                                           state = BotState.CASTING
                                       }
@@ -2947,13 +3006,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v12.5 Anti-Run"
+                      text = "FishBot v12.6 Store-Lock"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Khóa X tĩnh + Chặn mép ô đỏ: người chạy hay đồ vật quét qua không làm nhảy/giật nhầm\n• Chống đơ sau Bảo quản: chờ đóng thẻ ổn định + quét lại menu sớm 1.2s nếu quăng hụt\n• Giữ nguyên lõi bắt ! ổn định, Auto-Relearn BG & treo đêm Immortal-AFK."
+                      text = "• Vá triệt để lỗi không bấm Bảo quản / Lưu trữ sau vài con cá\n• Tách từ OCR chống gộp 'Khoe Bảo quản' + cập nhật khung cuối 100% + dự phòng tọa độ\n• Giữ nguyên lõi bắt ! ổn định, chống người chạy ngang & treo đêm Immortal-AFK."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 10, 0, 18)
@@ -2985,7 +3044,7 @@ jobs:
                   }
 
                   val btnAccess = Button(this).apply {
-                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v12.5)"
+                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v12.6)"
                       setOnClickListener {
                           startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                       }
@@ -3003,7 +3062,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "3. Khởi động Bảng điều khiển v12.5"
+                      text = "3. Khởi động Bảng điều khiển v12.6"
                       setOnClickListener {
                           prefs.edit().putString("gemini_api_key", apiInput.text.toString().trim()).apply()
                           if (!Settings.canDrawOverlays(this@MainActivity)) {
@@ -3049,8 +3108,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v12.5 Anti-Run
+      - name: Upload APK v12.6 Store-Lock
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v12.5-ANTIRUN
+          name: PlayTogether-FishBot-v12.6-STORELOCK
           path: app/build/outputs/apk/debug/app-debug.apk
