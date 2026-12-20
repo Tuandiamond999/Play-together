@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v11.1 Ultimate (Native ZeroCopy + High-Sensitivity Mark)
+name: Build Play Together Fishing Bot v11.2 Ultimate (Vib + Goertzel Audio + Anti-Leak + AutoRepair)
 
 on:
   push:
@@ -39,7 +39,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v11.1 Ultimate
+      - name: Generate Android Project v11.2 Ultimate
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -60,7 +60,7 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = "PlayTogetherBotV111"
+          rootProject.name = "PlayTogetherBotV112"
           include ':app'
           EOF
 
@@ -91,8 +91,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 111
-                  versionName "11.1-ULTIMATE"
+                  versionCode 112
+                  versionName "11.2-ULTIMATE"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -128,8 +128,8 @@ jobs:
 
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
-              <string name="app_name">FishBot v11.1</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v11.1 Ultimate</string>
+              <string name="app_name">FishBot v11.2</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v11.2 Ultimate</string>
           </resources>
           EOF
 
@@ -194,12 +194,6 @@ jobs:
 
           import kotlin.math.abs
 
-          /**
-           * Bộ nhận diện dấu ! v11.1 (Siêu nhạy màu mờ/pastel + Hình học 2 mảnh).
-           * - Hạ ngưỡng tương phản dC > 22 để bắt nhạy cả dấu ! mờ, trắng đục, nâu be nhạt.
-           * - Không ép cứng phải thấy đủ chấm tròn khi dấu mờ; thấy đủ 2 mảnh sẽ cộng điểm thưởng để giật 0ms.
-           * - Chặn sạch bông tuyết nhỏ & bong bóng chat trắng lớn.
-           */
           class TwoPartMarkDetector {
               val gSize = 64
               private val area = gSize * gSize
@@ -277,7 +271,6 @@ jobs:
                   warmupFrames++
                   if (warmupFrames < 4) return 0
 
-                  // Tự đóng băng 650ms & cân lại nền nếu bong bóng chat trắng hoặc nhân vật chạy ngang ô đỏ
                   if (newWhiteTotal > (area * 9) / 100 || changedTotal > (area * 28) / 100) {
                       freezeUntilMs = nowMs + 650L
                       for (i in 0 until area) {
@@ -397,7 +390,6 @@ jobs:
                       if (matchedDotScore > bestScore) {
                           bestScore = matchedDotScore
                       } else {
-                          // Nhánh dấu ! mờ / chấm tròn dính liền hoặc chìm nhẹ vào nền nước
                           val aspectBonus = if (aspect >= 2.0f) 16 else 8
                           val contrastPart = ((bar.avgDelta - 20f) * 0.65f).toInt().coerceIn(0, 42)
                           val barOnlyScore = (22 + aspectBonus + contrastPart).coerceIn(0, 78)
@@ -406,6 +398,112 @@ jobs:
                   }
 
                   return bestScore
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/fishing/bot/VibrationBiteDetector.kt
+          package com.fishing.bot
+
+          import android.content.Context
+          import android.hardware.Sensor
+          import android.hardware.SensorEvent
+          import android.hardware.SensorEventListener
+          import android.hardware.SensorManager
+          import kotlin.math.sqrt
+
+          /**
+           * Cảm biến gia tốc kế bắt trực tiếp nhịp rung mạnh của mô-tơ khi cá đớp mồi.
+           * - Không thể bị game chặn, phản xạ ~30ms, miễn nhiễm tuyết/chat/dấu ! mờ.
+           * - Hoạt động tốt nhất khi đặt máy yên trên mặt bàn và bật Rung trong game.
+           */
+          class VibrationBiteDetector(context: Context) : SensorEventListener {
+              private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+              private val linearSensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+                  ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+              private val isRawAccel = (sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION) == null)
+
+              @Volatile private var running = false
+              @Volatile private var armed = false
+              @Volatile private var biteDetected = false
+              @Volatile var lastMag = 0f
+                  private set
+
+              private var gx = 0f; private var gy = 0f; private var gz = 0f
+              private var baseline = 0.08f
+              private var consecutiveSpikes = 0
+
+              fun isSupported(): Boolean = linearSensor != null
+
+              fun start(): Boolean {
+                  val s = linearSensor ?: return false
+                  if (running) return true
+                  baseline = 0.08f
+                  consecutiveSpikes = 0
+                  running = sensorManager.registerListener(this, s, SensorManager.SENSOR_DELAY_GAME)
+                  return running
+              }
+
+              fun arm(enable: Boolean) {
+                  biteDetected = false
+                  consecutiveSpikes = 0
+                  if (enable) baseline = lastMag.coerceIn(0.05f, 0.35f)
+                  armed = enable
+              }
+
+              fun consumeBite(): Boolean {
+                  if (biteDetected) {
+                      biteDetected = false
+                      return true
+                  }
+                  return false
+              }
+
+              override fun onSensorChanged(event: SensorEvent) {
+                  val x: Float
+                  val y: Float
+                  val z: Float
+                  if (isRawAccel) {
+                      val alpha = 0.85f
+                      gx = alpha * gx + (1 - alpha) * event.values[0]
+                      gy = alpha * gy + (1 - alpha) * event.values[1]
+                      gz = alpha * gz + (1 - alpha) * event.values[2]
+                      x = event.values[0] - gx
+                      y = event.values[1] - gy
+                      z = event.values[2] - gz
+                  } else {
+                      x = event.values[0]
+                      y = event.values[1]
+                      z = event.values[2]
+                  }
+
+                  val mag = sqrt(x * x + y * y + z * z)
+                  lastMag = mag
+
+                  if (armed) {
+                      val thresh = (baseline * 3.8f).coerceAtLeast(0.45f)
+                      if (mag > thresh) {
+                          consecutiveSpikes++
+                          if (consecutiveSpikes >= 2) {
+                              biteDetected = true
+                              armed = false
+                              consecutiveSpikes = 0
+                          }
+                      } else {
+                          consecutiveSpikes = 0
+                          baseline = (baseline * 0.92f + mag * 0.08f).coerceIn(0.04f, 0.35f)
+                      }
+                  }
+              }
+
+              override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+              fun stop() {
+                  running = false
+                  armed = false
+                  biteDetected = false
+                  consecutiveSpikes = 0
+                  try { sensorManager.unregisterListener(this) } catch (_: Exception) {}
               }
           }
           EOF
@@ -420,16 +518,44 @@ jobs:
           import android.media.AudioRecord
           import android.media.projection.MediaProjection
           import android.os.Build
+          import kotlin.math.PI
+          import kotlin.math.cos
           import kotlin.math.sqrt
 
+          /**
+           * Bộ lọc âm thanh Goertzel DSP nhắm đúng dải tần tiếng cần "rè rè" (300Hz - 1800Hz).
+           * - Yêu cầu 2 khung liên tiếp (~80ms) để bắt tiếng rè rè liên tục và loại tiếng động lẻ.
+           * - Xuất chỉ số lastBandLevel lên bảng nổi để biết ngay game có chặn thu âm nội bộ hay không.
+           */
           class AudioBiteDetector {
               @Volatile private var running = false
               @Volatile private var armed = false
               @Volatile private var biteDetected = false
-              @Volatile private var lastLevel = 0
+              @Volatile var lastBandLevel = 0
+                  private set
+
               private var audioRecord: AudioRecord? = null
               private var thread: Thread? = null
-              private var baselineRms = 120.0
+              private var baselineEnergy = 60.0
+              private var consecutiveHits = 0
+
+              private val sampleRate = 16000
+              private val coeff500 = 2.0 * cos(2.0 * PI * 500.0 / sampleRate)
+              private val coeff950 = 2.0 * cos(2.0 * PI * 950.0 / sampleRate)
+              private val coeff1450 = 2.0 * cos(2.0 * PI * 1450.0 / sampleRate)
+
+              private fun goertzelMag(buf: ShortArray, len: Int, coeff: Double): Double {
+                  var s0 = 0.0
+                  var s1 = 0.0
+                  var s2 = 0.0
+                  for (i in 0 until len) {
+                      s0 = buf[i].toDouble() + coeff * s1 - s2
+                      s2 = s1
+                      s1 = s0
+                  }
+                  val power = s1 * s1 + s2 * s2 - coeff * s1 * s2
+                  return sqrt(power.coerceAtLeast(0.0)) / len
+              }
 
               @SuppressLint("MissingPermission")
               fun start(mediaProjection: MediaProjection): Boolean {
@@ -441,7 +567,6 @@ jobs:
                           .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                           .build()
 
-                      val sampleRate = 16000
                       val format = AudioFormat.Builder()
                           .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                           .setSampleRate(sampleRate)
@@ -468,26 +593,34 @@ jobs:
                       audioRecord = rec
                       rec.startRecording()
                       running = true
-                      baselineRms = 120.0
+                      baselineEnergy = 60.0
+                      consecutiveHits = 0
 
                       thread = Thread {
-                          val buf = ShortArray(640)
+                          val buf = ShortArray(640) // 40ms/khung
                           while (running) {
                               val read = rec.read(buf, 0, buf.size)
                               if (read > 0) {
-                                  var sumSq = 0.0
-                                  for (i in 0 until read) {
-                                      val v = buf[i].toDouble()
-                                      sumSq += v * v
-                                  }
-                                  val rms = sqrt(sumSq / read)
-                                  lastLevel = rms.toInt()
+                                  val m1 = goertzelMag(buf, read, coeff500)
+                                  val m2 = goertzelMag(buf, read, coeff950)
+                                  val m3 = goertzelMag(buf, read, coeff1450)
+                                  val bandEnergy = (m1 + m2 + m3) / 3.0
+                                  lastBandLevel = bandEnergy.toInt()
 
-                                  if (armed && rms > baselineRms * 3.6 && rms > 850.0) {
-                                      biteDetected = true
-                                      armed = false
+                                  if (armed) {
+                                      if (bandEnergy > baselineEnergy * 2.8 && bandEnergy > 220.0) {
+                                          consecutiveHits++
+                                          if (consecutiveHits >= 2) {
+                                              biteDetected = true
+                                              armed = false
+                                              consecutiveHits = 0
+                                          }
+                                      } else {
+                                          consecutiveHits = 0
+                                          baselineEnergy = (baselineEnergy * 0.90 + bandEnergy * 0.10).coerceAtLeast(50.0)
+                                      }
                                   } else {
-                                      baselineRms = (baselineRms * 0.90 + rms * 0.10).coerceAtLeast(100.0)
+                                      baselineEnergy = (baselineEnergy * 0.90 + bandEnergy * 0.10).coerceAtLeast(50.0)
                                   }
                               }
                           }
@@ -501,7 +634,8 @@ jobs:
 
               fun arm(enable: Boolean) {
                   biteDetected = false
-                  if (enable) baselineRms = lastLevel.toDouble().coerceAtLeast(120.0)
+                  consecutiveHits = 0
+                  if (enable) baselineEnergy = lastBandLevel.toDouble().coerceAtLeast(50.0)
                   armed = enable
               }
 
@@ -517,6 +651,7 @@ jobs:
                   running = false
                   armed = false
                   biteDetected = false
+                  lastBandLevel = 0
                   try { audioRecord?.stop() } catch (_: Exception) {}
                   try { audioRecord?.release() } catch (_: Exception) {}
                   audioRecord = null
@@ -697,7 +832,7 @@ jobs:
 
               fun findRepairPriceOrConfirm(items: List<OcrItem>, screenW: Int, screenH: Int): OcrItem? {
                   val textBtn = items.firstOrNull {
-                      it.cy > screenH * 0.45f && (
+                      it.cy > screenH * 0.42f && (
                           it.norm.contains("xac nhan") ||
                           it.norm.contains("dong y") ||
                           it.norm.contains("sua chua") ||
@@ -709,12 +844,17 @@ jobs:
                   }
                   if (textBtn != null) return textBtn
 
+                  // Mở rộng khoảng giá tiền sửa cần 50..20000 và tự xử lý lỗi OCR đọc nhầm '0' thành 'o'
                   return items.firstOrNull {
-                      it.cx in (screenW * 0.25f)..(screenW * 0.78f) &&
-                      it.cy in (screenH * 0.48f)..(screenH * 0.88f) && run {
-                          val digits = it.norm.replace(",", "").replace(".", "").replace(" ", "")
-                          val num = digits.toIntOrNull()
-                          num != null && num in 100..5000
+                      it.cx in (screenW * 0.22f)..(screenW * 0.80f) &&
+                      it.cy in (screenH * 0.45f)..(screenH * 0.90f) && run {
+                          val cleaned = it.norm
+                              .replace('o', '0')
+                              .replace(",", "")
+                              .replace(".", "")
+                              .replace(" ", "")
+                          val num = cleaned.toIntOrNull()
+                          num != null && num in 50..20000
                       }
                   }
               }
@@ -986,6 +1126,7 @@ jobs:
               private lateinit var previewImg: ImageView
               private lateinit var toggleBtn: Button
               private lateinit var ecoBtn: Button
+              private lateinit var vibBtn: Button
               private lateinit var audioBtn: Button
               private lateinit var alert85Btn: Button
               private lateinit var filterBtn: Button
@@ -1007,6 +1148,7 @@ jobs:
 
               private val twoPartDetector = TwoPartMarkDetector()
               private val audioDetector = AudioBiteDetector()
+              private lateinit var vibDetector: VibrationBiteDetector
               @Volatile private var fishDetector: YoloDetector? = null
               private var ocrHelper: OcrHelper? = null
               private var vlmAgent: GeminiVisionAgent? = null
@@ -1018,14 +1160,17 @@ jobs:
               private val fishExecutor = Executors.newSingleThreadExecutor()
               private val mainHandler = Handler(Looper.getMainLooper())
 
-              // Bộ đệm Zero-Copy 64x64 cho ô đỏ (~16KB) đọc thẳng từ ByteBuffer gốc
+              // Zero-Allocation: tái sử dụng duy nhất 1 Bitmap xem trước & 1 mảng đệm OCR (hết chập cheng sau 25 con)
               private val roiLock = Any()
               private val latestRoiGrid = IntArray(64 * 64)
+              private val previewPxBuf = IntArray(64 * 64)
+              private val reusablePreviewBmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
               @Volatile private var hasRoiFrame = false
               @Volatile private var lastFrameTsMs = 0L
 
               private val fullFrameLock = Any()
               @Volatile private var requestFullFrame = false
+              private var reusableHalfPx = IntArray(0)
               private var latestFullHalfBmp: Bitmap? = null
 
               private val frameCounter = AtomicInteger(0)
@@ -1043,6 +1188,7 @@ jobs:
               @Volatile private var filterLevel = 0
               @Volatile private var autoBait = false
               @Volatile private var ecoMode = false
+              @Volatile private var vibMode = false
               @Volatile private var audioMode = false
               @Volatile private var alert85Enabled = false
               @Volatile private var aiThresholdPct = 35
@@ -1056,6 +1202,7 @@ jobs:
               private var lastAntiBurnInMs = 0L
               private var antiBurnInStep = 0
 
+              @Volatile private var ocrBusy = false
               @Volatile private var ocrMenuVisible = false
               @Volatile private var ocrEscaped = false
               @Volatile private var ocrLastTag = "-"
@@ -1098,16 +1245,17 @@ jobs:
 
                       if (::diagText.isInitialized) {
                           val tempInt = batteryTempC.toInt()
-                          val flags = buildString {
+                          val sensorTag = buildString {
                               if (ecoMode) append("🔋")
-                              if (audioMode) append("🔊")
+                              if (vibMode) append("📳")
+                              if (audioMode) append("🔊${audioDetector.lastBandLevel}")
                               if (alert85Enabled) append("🔔")
                           }
                           val accWarn = if (AutoTapService.instance == null) " | MẤT HT!" else ""
                           val stateTag = if (!projectionAlive) {
                               "MẤT CHỤP!"
                           } else {
-                              "Cá:$catchCount | ${tempInt}°C | FPS:$currentFps $flags$accWarn"
+                              "Cá:$catchCount | ${tempInt}°C | FPS:$currentFps $sensorTag$accWarn"
                           }
                           val warnColor = if (!projectionAlive || AutoTapService.instance == null || tempInt >= 42)
                               Color.RED else if (ecoMode) Color.parseColor("#81D4FA") else Color.parseColor("#1565C0")
@@ -1121,14 +1269,14 @@ jobs:
               private val previewRunnable = object : Runnable {
                   override fun run() {
                       if (!ecoMode && hasRoiFrame) {
-                          val pxCopy = IntArray(64 * 64)
                           synchronized(roiLock) {
-                              System.arraycopy(latestRoiGrid, 0, pxCopy, 0, pxCopy.size)
+                              System.arraycopy(latestRoiGrid, 0, previewPxBuf, 0, previewPxBuf.size)
                           }
-                          val bmp = Bitmap.createBitmap(pxCopy, 64, 64, Bitmap.Config.ARGB_8888)
-                          previewImg.setImageBitmap(bmp)
+                          reusablePreviewBmp.setPixels(previewPxBuf, 0, 64, 0, 0, 64, 64)
+                          previewImg.setImageBitmap(reusablePreviewBmp)
+                          previewImg.invalidate()
                       }
-                      mainHandler.postDelayed(this, if (ecoMode) 2500L else 300L)
+                      mainHandler.postDelayed(this, if (ecoMode) 2500L else 320L)
                   }
               }
 
@@ -1136,6 +1284,7 @@ jobs:
 
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
                   startForegroundNotification()
+                  vibDetector = VibrationBiteDetector(this)
                   val resultCode = intent?.getIntExtra("RESULT_CODE", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
                   val data = intent?.getParcelableExtra<Intent>("DATA")
 
@@ -1230,13 +1379,30 @@ jobs:
                   }
               }
 
+              private fun toggleVibMode() {
+                  if (!vibMode) {
+                      if (vibDetector.start()) {
+                          vibMode = true
+                          vibBtn.text = "📳 RUNG: BẬT"
+                          updateStatus("Đã bật cảm biến Rung (đặt máy trên bàn)")
+                      } else {
+                          vibMode = false
+                          vibBtn.text = "📳 RUNG: LỖI"
+                      }
+                  } else {
+                      vibDetector.stop()
+                      vibMode = false
+                      vibBtn.text = "📳 RUNG: TẮT"
+                  }
+              }
+
               private fun toggleAudioMode() {
                   if (!audioMode) {
                       val mp = mediaProjection
                       if (mp != null && audioDetector.start(mp)) {
                           audioMode = true
                           audioBtn.text = "🔊 ÂM: BẬT"
-                          updateStatus("Đã bật cảm biến âm thanh nội bộ")
+                          updateStatus("Đã bật Goertzel DSP (300-1800Hz)")
                       } else {
                           audioMode = false
                           audioBtn.text = "🔊 ÂM: LỖI"
@@ -1254,7 +1420,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v11.1 sẵn sàng (Siêu nhạy)$vlmTag", Color.BLACK)
+                      updateStatus("v11.2 sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1295,7 +1461,6 @@ jobs:
                           val pixelStride = plane.pixelStride
                           val rowStride = plane.rowStride
 
-                          // 1. Zero-Copy đọc thẳng 64x64 pixel ô đỏ từ độ phân giải gốc (sắc nét chấm tròn dấu !, < 0.5ms)
                           val pad = dp(3)
                           val sx = (roiScreenX + pad).coerceIn(0, screenW - 2)
                           val sy = (roiScreenY + pad).coerceIn(0, screenH - 2)
@@ -1322,12 +1487,14 @@ jobs:
                               hasRoiFrame = true
                           }
 
-                          // 2. Chỉ xuất Bitmap 0.5x khi OCR / Lọc bóng yêu cầu
                           if (requestFullFrame) {
                               requestFullFrame = false
                               val halfW = (screenW / 2).coerceAtLeast(320)
                               val halfH = (screenH / 2).coerceAtLeast(180)
-                              val halfPx = IntArray(halfW * halfH)
+                              val needed = halfW * halfH
+                              if (reusableHalfPx.size != needed) {
+                                  reusableHalfPx = IntArray(needed)
+                              }
                               for (hy in 0 until halfH) {
                                   val y = (hy * 2).coerceAtMost(screenH - 1)
                                   val rowBase = y * rowStride
@@ -1339,11 +1506,11 @@ jobs:
                                           val red = buffer.get(off).toInt() and 0xFF
                                           val grn = buffer.get(off + 1).toInt() and 0xFF
                                           val blu = buffer.get(off + 2).toInt() and 0xFF
-                                          halfPx[outRow + hx] = (0xFF shl 24) or (red shl 16) or (grn shl 8) or blu
+                                          reusableHalfPx[outRow + hx] = (0xFF shl 24) or (red shl 16) or (grn shl 8) or blu
                                       }
                                   }
                               }
-                              val halfBmp = Bitmap.createBitmap(halfPx, halfW, halfH, Bitmap.Config.ARGB_8888)
+                              val halfBmp = Bitmap.createBitmap(reusableHalfPx, halfW, halfH, Bitmap.Config.ARGB_8888)
                               synchronized(fullFrameLock) {
                                   latestFullHalfBmp?.recycle()
                                   latestFullHalfBmp = halfBmp
@@ -1388,10 +1555,9 @@ jobs:
                   val oldReader = imageReader
                   imageReader = newReader
 
-                  // Tạo lại VirtualDisplay sạch khi đổi hướng màn hình để tránh lỗi đen hình trên HyperOS
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV111",
+                      "FishBotV112",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1425,17 +1591,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v111"
+                  val channelId = "fish_bot_v112"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v11.1 Ultimate", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v11.2 Ultimate", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v11.1 Ultimate")
-                      .setContentText("Zero-Copy gốc + Siêu nhạy dấu ! mờ + Bảo vệ nhiệt pin")
+                      .setContentTitle("FishBot v11.2 Ultimate")
+                      .setContentText("Rung + Goertzel 300-1800Hz + Chống rò rỉ RAM + Tự sửa cần")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(111, notif)
+                  startForeground(112, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int): WindowManager.LayoutParams {
@@ -1461,9 +1627,9 @@ jobs:
 
               private fun compactBtn(label: String): Button = Button(this).apply {
                   text = label
-                  textSize = 10f
+                  textSize = 9.5f
                   minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
-                  setPadding(dp(4), dp(2), dp(4), dp(2))
+                  setPadding(dp(3), dp(2), dp(3), dp(2))
                   layoutParams = LinearLayout.LayoutParams(
                       LinearLayout.LayoutParams.MATCH_PARENT,
                       LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1509,25 +1675,25 @@ jobs:
                   panelView = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       setBackgroundColor(Color.parseColor("#F2FFFFFF"))
-                      setPadding(dp(6), dp(4), dp(6), dp(4))
+                      setPadding(dp(5), dp(4), dp(5), dp(4))
                   }
 
                   statusText = TextView(this).apply {
                       text = "Đang khởi tạo..."
                       setTextColor(Color.BLACK)
-                      textSize = 10f
+                      textSize = 9.5f
                       maxLines = 2
                   }
 
                   diagText = TextView(this).apply {
                       text = "Cá:0 | 35°C | FPS:0"
                       setTextColor(Color.parseColor("#1565C0"))
-                      textSize = 9.5f
+                      textSize = 9f
                       maxLines = 2
                   }
 
                   previewImg = ImageView(this).apply {
-                      layoutParams = LinearLayout.LayoutParams(dp(52), dp(52)).apply {
+                      layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply {
                           gravity = Gravity.CENTER_HORIZONTAL
                           topMargin = dp(2)
                           bottomMargin = dp(2)
@@ -1545,7 +1711,7 @@ jobs:
                       textSize = 11f
                       minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
                       setPadding(0, dp(1), 0, dp(1))
-                      layoutParams = LinearLayout.LayoutParams(dp(30), dp(22))
+                      layoutParams = LinearLayout.LayoutParams(dp(28), dp(21))
                       setOnClickListener {
                           aiThresholdPct = (aiThresholdPct - 5).coerceAtLeast(15)
                           threshText.text = "Ng: $aiThresholdPct%"
@@ -1555,7 +1721,7 @@ jobs:
                   threshText = TextView(this).apply {
                       text = "Ng: $aiThresholdPct%"
                       setTextColor(Color.BLACK)
-                      textSize = 10f
+                      textSize = 9.5f
                       gravity = Gravity.CENTER
                       layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                   }
@@ -1564,7 +1730,7 @@ jobs:
                       textSize = 11f
                       minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
                       setPadding(0, dp(1), 0, dp(1))
-                      layoutParams = LinearLayout.LayoutParams(dp(30), dp(22))
+                      layoutParams = LinearLayout.LayoutParams(dp(28), dp(21))
                       setOnClickListener {
                           aiThresholdPct = (aiThresholdPct + 5).coerceAtMost(90)
                           threshText.text = "Ng: $aiThresholdPct%"
@@ -1585,10 +1751,10 @@ jobs:
                   }
                   val btnRoiMinus = Button(this).apply {
                       text = "▭-"
-                      textSize = 9.5f
+                      textSize = 9f
                       minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
                       setPadding(0, dp(1), 0, dp(1))
-                      layoutParams = LinearLayout.LayoutParams(dp(32), dp(20))
+                      layoutParams = LinearLayout.LayoutParams(dp(30), dp(19))
                       setOnClickListener { resizeRoiBox(-8) }
                   }
                   roiSizeText = TextView(this).apply {
@@ -1600,10 +1766,10 @@ jobs:
                   }
                   val btnRoiPlus = Button(this).apply {
                       text = "▭+"
-                      textSize = 9.5f
+                      textSize = 9f
                       minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
                       setPadding(0, dp(1), 0, dp(1))
-                      layoutParams = LinearLayout.LayoutParams(dp(32), dp(20))
+                      layoutParams = LinearLayout.LayoutParams(dp(30), dp(19))
                       setOnClickListener { resizeRoiBox(8) }
                   }
                   roiRow.addView(btnRoiMinus)
@@ -1626,12 +1792,17 @@ jobs:
                           } else {
                               isWaitingBite = false
                               audioDetector.arm(false)
+                              vibDetector.arm(false)
                           }
                       }
                   }
 
                   ecoBtn = compactBtn("🔋 PIN: TẮT").apply {
                       setOnClickListener { applyEcoMode(!ecoMode) }
+                  }
+
+                  vibBtn = compactBtn("📳 RUNG: TẮT").apply {
+                      setOnClickListener { toggleVibMode() }
                   }
 
                   audioBtn = compactBtn("🔊 ÂM: TẮT").apply {
@@ -1680,6 +1851,7 @@ jobs:
                   panelView.addView(roiRow)
                   panelView.addView(toggleBtn)
                   panelView.addView(ecoBtn)
+                  panelView.addView(vibBtn)
                   panelView.addView(audioBtn)
                   panelView.addView(alert85Btn)
                   panelView.addView(filterBtn)
@@ -1687,7 +1859,7 @@ jobs:
                   panelView.addView(closeBtn)
 
                   panelParams = createOverlayParams(
-                      dp(156), WindowManager.LayoutParams.WRAP_CONTENT,
+                      dp(154), WindowManager.LayoutParams.WRAP_CONTENT,
                       lp.getInt("panel_x", dp(8)), lp.getInt("panel_y", dp(8))
                   )
                   makeDraggable(panelView, panelParams)
@@ -1823,17 +1995,25 @@ jobs:
                   tapPoint(loc[0] + view.width / 2f, loc[1] + view.height / 2f)
               }
 
+              // Chặn dồn hàng đợi OCR bằng cờ ocrBusy
               private fun triggerAsyncOcrCheck() {
+                  if (ocrBusy) return
+                  ocrBusy = true
                   ocrExecutor.execute {
-                      val bmp = grabHalfFullFrame(200L) ?: return@execute
-                      val items = ocrHelper?.scanScaled(bmp, screenW, screenH, getPanelExcludeRect(), 0f) ?: emptyList()
-                      bmp.recycle()
-                      ocrEscaped = ocrHelper?.isFishEscapedText(items) == true
-                      ocrMenuVisible = ocrHelper?.isTopRightMenuVisible(items, screenW, screenH) == true
-                      ocrLastTag = when {
-                          ocrEscaped -> "Sổng"
-                          ocrMenuVisible -> "Menu"
-                          else -> "Câu"
+                      try {
+                          val bmp = grabHalfFullFrame(200L) ?: return@execute
+                          val items = ocrHelper?.scanScaled(bmp, screenW, screenH, getPanelExcludeRect(), 0f) ?: emptyList()
+                          bmp.recycle()
+                          ocrEscaped = ocrHelper?.isFishEscapedText(items) == true
+                          ocrMenuVisible = ocrHelper?.isTopRightMenuVisible(items, screenW, screenH) == true
+                          ocrLastTag = when {
+                              ocrEscaped -> "Sổng"
+                              ocrMenuVisible -> "Menu"
+                              else -> "Câu"
+                          }
+                      } catch (_: Exception) {
+                      } finally {
+                          ocrBusy = false
                       }
                   }
               }
@@ -1874,6 +2054,7 @@ jobs:
                       var consecutiveHits = 0
                       var failedCastCount = 0
                       var vlmAttempts = 0
+                      var sensorsArmed = false
                       val roiWorkBuf = IntArray(64 * 64)
 
                       while (isRunning) {
@@ -1939,48 +2120,53 @@ jobs:
 
                                       updateStatus("Quăng cần... (Cá: $catchCount)")
                                       tapDotCenter(castDot)
-                                      Thread.sleep(420)
+                                      // Chờ 750ms để bảng sửa cần (nếu hỏng) kịp hiện lên
+                                      Thread.sleep(750)
 
-                                      if (failedCastCount > 0) {
-                                          val checkBmp = grabHalfFullFrame(250L)
-                                          if (checkBmp != null) {
-                                              val items = ocrHelper?.scanScaled(checkBmp, screenW, screenH, getPanelExcludeRect(), 0f) ?: emptyList()
-                                              val keepItem = ocrHelper?.findCollectOrRewardButton(items, screenH)
-                                              val repairItem = ocrHelper?.findRepairPriceOrConfirm(items, screenW, screenH)
-                                              val menuStillUp = ocrHelper?.isTopRightMenuVisible(items, screenW, screenH) == true
-                                              checkBmp.recycle()
+                                      // Luôn kiểm tra OCR nút sửa cần / thu hoạch còn sót (không còn bọc trong if failedCastCount > 0)
+                                      val checkBmp = grabHalfFullFrame(240L)
+                                      if (checkBmp != null) {
+                                          val items = ocrHelper?.scanScaled(checkBmp, screenW, screenH, getPanelExcludeRect(), 0f) ?: emptyList()
+                                          val keepItem = ocrHelper?.findCollectOrRewardButton(items, screenH)
+                                          val repairItem = ocrHelper?.findRepairPriceOrConfirm(items, screenW, screenH)
+                                          val menuStillUp = ocrHelper?.isTopRightMenuVisible(items, screenW, screenH) == true
+                                          checkBmp.recycle()
 
-                                              if (keepItem != null) {
-                                                  tapPoint(keepItem.cx, keepItem.cy)
-                                                  Thread.sleep(500)
-                                                  failedCastCount = 0
+                                          if (keepItem != null) {
+                                              updateStatus("OCR bấm '${keepItem.raw}'")
+                                              tapPoint(keepItem.cx, keepItem.cy)
+                                              Thread.sleep(550)
+                                              failedCastCount = 0
+                                              continue
+                                          }
+                                          if (repairItem != null) {
+                                              updateStatus("OCR tự sửa '${repairItem.raw}'")
+                                              tapPoint(repairItem.cx, repairItem.cy)
+                                              Thread.sleep(750)
+                                              failedCastCount = 0
+                                              continue
+                                          }
+                                          if (menuStillUp) {
+                                              failedCastCount++
+                                              updateStatus("Chưa thả được cần ($failedCastCount/3)")
+                                              if (failedCastCount >= 3) {
+                                                  state = BotState.VLM_RECOVERY
                                                   continue
                                               }
-                                              if (repairItem != null) {
-                                                  updateStatus("OCR tự sửa '${repairItem.raw}'")
-                                                  tapPoint(repairItem.cx, repairItem.cy)
-                                                  Thread.sleep(650)
-                                                  failedCastCount = 0
-                                                  continue
-                                              }
-                                              if (menuStillUp) {
-                                                  failedCastCount++
-                                                  updateStatus("Chưa thả được cần ($failedCastCount/3)")
-                                                  if (failedCastCount >= 3) {
-                                                      state = BotState.VLM_RECOVERY
-                                                      continue
-                                                  }
-                                                  Thread.sleep(350)
-                                                  continue
-                                              } else {
-                                                  failedCastCount = 0
-                                                  vlmAttempts = 0
-                                              }
+                                              Thread.sleep(350)
+                                              continue
+                                          } else {
+                                              failedCastCount = 0
+                                              vlmAttempts = 0
                                           }
                                       }
 
+                                      // Chờ thêm 200ms (tổng ~950ms) cho cần/phao yên hẳn trước khi học nền tĩnh
+                                      Thread.sleep(200)
                                       twoPartDetector.reset()
                                       audioDetector.arm(false)
+                                      vibDetector.arm(false)
+                                      sensorsArmed = false
                                       lastPeakPct = 0
                                       consecutiveHits = 0
                                       ocrMenuVisible = false
@@ -2002,11 +2188,21 @@ jobs:
                                           continue
                                       }
 
-                                      if (audioMode && elapsed in 1200L..1400L) {
-                                          audioDetector.arm(true)
+                                      // Vũ trang chắc chắn cảm biến Rung & Âm thanh sau 1.1s (sửa lỗi cửa sổ 200ms)
+                                      if (!sensorsArmed && elapsed >= 1100L) {
+                                          sensorsArmed = true
+                                          if (audioMode) audioDetector.arm(true)
+                                          if (vibMode) vibDetector.arm(true)
                                       }
-                                      if (audioMode && elapsed > 1200L && audioDetector.consumeBite()) {
-                                          updateStatus("🔊 NGHE CÁ ĐỚP -> GIẬT NGAY!")
+
+                                      if (vibMode && sensorsArmed && vibDetector.consumeBite()) {
+                                          updateStatus("📳 RUNG MẠNH -> GIẬT NGAY!")
+                                          state = BotState.REELING
+                                          continue
+                                      }
+
+                                      if (audioMode && sensorsArmed && audioDetector.consumeBite()) {
+                                          updateStatus("🔊 RÈ RÈ (${audioDetector.lastBandLevel}) -> GIẬT!")
                                           state = BotState.REELING
                                           continue
                                       }
@@ -2064,6 +2260,7 @@ jobs:
 
                                   BotState.REELING -> {
                                       audioDetector.arm(false)
+                                      vibDetector.arm(false)
                                       tapDotCenter(reelDot)
                                       bitesSinceBait++
                                       failedCastCount = 0
@@ -2097,7 +2294,7 @@ jobs:
                                               }
                                               updateStatus("Tìm nút thu hoạch...")
                                           }
-                                          Thread.sleep(80)
+                                          Thread.sleep(90)
                                       }
 
                                       if (stored) {
@@ -2152,6 +2349,7 @@ jobs:
                       }
                       isWaitingBite = false
                       audioDetector.arm(false)
+                      vibDetector.arm(false)
                       if (!isRunning) {
                           mainHandler.post {
                               toggleBtn.text = "▶ BẮT ĐẦU"
@@ -2172,6 +2370,7 @@ jobs:
                   isRunning = false
                   isWaitingBite = false
                   audioDetector.stop()
+                  if (::vibDetector.isInitialized) vibDetector.stop()
                   mainHandler.removeCallbacks(monitorRunnable)
                   mainHandler.removeCallbacks(previewRunnable)
                   super.onDestroy()
@@ -2187,6 +2386,7 @@ jobs:
                       latestFullHalfBmp?.recycle()
                       latestFullHalfBmp = null
                   }
+                  if (!reusablePreviewBmp.isRecycled) reusablePreviewBmp.recycle()
                   captureThread.quitSafely()
                   botExecutor.shutdownNow()
                   ocrExecutor.shutdownNow()
@@ -2236,13 +2436,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v11.1 Ultimate"
+                      text = "FishBot v11.2 Ultimate"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Zero-Copy độ phân giải gốc: sắc nét chấm tròn dấu !, không đen màn hình\n• Siêu nhạy dấu ! mờ/nhạt màu (dC > 22) + Chặn tuyết & bong bóng chat\n• Quăng cần & thu hoạch siêu tốc + Tự lưu tọa độ các chấm\n• Tách riêng nút 🔊 ÂM, 🔋 PIN (chống lưu ảnh) & 🔔85% (mặc định tắt)."
+                      text = "• Mới: Nút 📳 RUNG bắt nhịp rung mô-tơ (~30ms, không bị game chặn)\n• Mới: Goertzel DSP 300-1800Hz bắt tiếng rè rè + hiện chỉ số âm lượng\n• Sửa lỗi tự bấm tiền sửa cần (50-20000) & chống rò rỉ RAM sau 25 con\n• Giữ đủ: Zero-Copy, 🔋 PIN, 🔔85% (mặc định tắt), Thermal Guard, Lưu tọa độ."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 10, 0, 18)
@@ -2274,7 +2474,7 @@ jobs:
                   }
 
                   val btnAccess = Button(this).apply {
-                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v11.1)"
+                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v11.2)"
                       setOnClickListener {
                           startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                       }
@@ -2292,7 +2492,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "3. Khởi động Bảng điều khiển v11.1"
+                      text = "3. Khởi động Bảng điều khiển v11.2"
                       setOnClickListener {
                           prefs.edit().putString("gemini_api_key", apiInput.text.toString().trim()).apply()
                           if (!Settings.canDrawOverlays(this@MainActivity)) {
@@ -2338,8 +2538,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v11.1 Ultimate
+      - name: Upload APK v11.2 Ultimate
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v11.1-ULTIMATE
+          name: PlayTogether-FishBot-v11.2-ULTIMATE
           path: app/build/outputs/apk/debug/app-debug.apk
