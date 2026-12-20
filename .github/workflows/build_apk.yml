@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v13.2 Solid (Unlock InstantHit + Small ! Fix + Scrollable Panel)
+name: Build Play Together Fishing Bot v13.3 BubbleFix (Anti-Bubble RowCount + No-Jump B6 Guard)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v13.2 Solid
+      - name: Generate Android Project v13.3 BubbleFix
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV132"
+          rootProject.name = "PlayTogetherBotV133"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 132
-                  versionName "13.2-SOLID"
+                  versionCode 133
+                  versionName "13.3-BUBBLEFIX"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v13.2 Solid</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v13.3 BubbleFix</string>
           </resources>
           EOF
 
@@ -239,10 +239,10 @@ jobs:
           )
 
           /**
-           * Lõi nhận diện dấu ! v13.2 Solid:
-           * - Hạ ngưỡng kích thước tối thiểu (totalFg>=6, bestSum>=6, bh>=5, upperRows>=3) để bắt chuẩn dấu ! nhỏ.
-           * - Bỏ chặn mép trái/phải, nới trần diện tích lên 58% để không bao giờ bị tụt M:0% trong ô 64dp.
-           * - Giữ nguyên chặn bong bóng chat (dải trắng ngang >= 24px) & tự học lại nền (Auto-Relearn BG).
+           * Lõi nhận diện dấu ! v13.3 BubbleFix:
+           * - Diệt 100% bong bóng chat (kể cả ban đêm & có chữ đen cắt ngang):
+           *   đếm tổng pixel sáng-trung tính (minC > 195 && chroma < 24) theo hàng.
+           * - Giữ nguyên độ nhạy bắt dấu ! nhỏ của v13.2.
            */
           class TwoPartMarkDetector {
               val gSize = 64
@@ -297,11 +297,11 @@ jobs:
                   colCount.fill(0)
                   var totalFg = 0
                   var chatBubbleRows = 0
+                  var totalBubblePx = 0
 
                   for (y in 0 until gSize) {
                       val rowOff = y * gSize
-                      var whiteRun = 0
-                      var maxWhiteRun = 0
+                      var rowBubblePx = 0
                       for (x in 0 until gSize) {
                           val i = rowOff + x
                           val p = pixels[i]
@@ -313,16 +313,15 @@ jobs:
                           val minC = min(r, min(g, b))
                           val chroma = maxC - minC
 
-                          val isPureWhite = (minC > 235 && chroma < 16)
-                          if (isPureWhite) {
-                              whiteRun++
-                              if (whiteRun > maxWhiteRun) maxWhiteRun = whiteRun
-                          } else {
-                              whiteRun = 0
+                          // Nhận diện nền bong bóng chat (trắng/xám sáng, kể cả ban đêm & bị chữ đen cắt ngang)
+                          val isBubbleBg = (minC > 195 && chroma < 24)
+                          if (isBubbleBg) {
+                              rowBubblePx++
+                              totalBubblePx++
                           }
 
-                          val isWhiteNoise = (minC > 224 && chroma < 20)
-                          val isBlackText = (maxC < 42 && chroma < 18)
+                          val isWhiteNoise = (minC > 215 && chroma < 24)
+                          val isBlackText = (maxC < 48 && chroma < 20)
 
                           val dC = abs(r - bgR[i]) + abs(g - bgG[i]) + abs(b - bgB[i])
                           if (dC > 20f && !isWhiteNoise && !isBlackText) {
@@ -336,10 +335,11 @@ jobs:
                               bgB[i] = bgB[i] * 0.96f + b * 0.04f
                           }
                       }
-                      if (maxWhiteRun >= 24) chatBubbleRows++
+                      if (rowBubblePx >= 20) chatBubbleRows++
                   }
 
-                  if (chatBubbleRows >= 6) return zero
+                  // Hễ có bong bóng chat lọt vào ô đỏ (>= 5 hàng rộng >= 20px hoặc >= 18% diện tích ô) -> hủy về 0% ngay!
+                  if (chatBubbleRows >= 5 || totalBubblePx >= (area * 18) / 100) return zero
 
                   if (totalFg > (area * 58) / 100) {
                       globalShiftFrames++
@@ -1329,7 +1329,7 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v13.2 Solid sẵn sàng")
+                          addLog("v13.3 BubbleFix sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1436,7 +1436,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v13.2 Solid sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v13.3 BubbleFix sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1675,7 +1675,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV132",
+                      "FishBotV133",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1718,7 +1718,7 @@ jobs:
               }
 
               private fun isTopRightMenuVisibleFast(): Boolean {
-                  val crop = grabCrop((screenW * 0.52f).toInt(), 0, screenW, (screenH * 0.36f).toInt(), step = 2, waitMs = 95L)
+                  val crop = grabCrop((screenW * 0.52f).toInt(), 0, screenW, (screenH * 0.42f).toInt(), step = 2, waitMs = 95L)
                       ?: return false
                   return try {
                       val items = ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 700L)
@@ -1741,17 +1741,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v132"
+                  val channelId = "fish_bot_v133"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v13.2 Solid", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v13.3 BubbleFix", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v13.2 Solid")
-                      .setContentText("Mở khóa giật ngay • Bắt dấu ! nhỏ • Treo đêm ổn định")
+                      .setContentTitle("FishBot v13.3 BubbleFix")
+                      .setContentText("Diệt 100% bong bóng chat • Chặn nhảy B6 • Treo đêm ổn định")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(132, notif)
+                  startForeground(133, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -1984,6 +1984,14 @@ jobs:
                       setOnClickListener { applyEcoMode(!ecoMode) }
                   }
 
+                  baitBtn = compactBtn("MỒI: TẮT").apply {
+                      setOnClickListener {
+                          autoBait = !autoBait
+                          text = if (autoBait) "MỒI: BẬT" else "MỒI: TẮT"
+                          baitDot.visibility = if (autoBait) View.VISIBLE else View.GONE
+                      }
+                  }
+
                   giantBtn = compactBtn("🦈 B6: TẮT").apply {
                       setOnClickListener {
                           giantFightEnabled = !giantFightEnabled
@@ -2018,24 +2026,14 @@ jobs:
                       }
                   }
 
-                  baitBtn = compactBtn("MỒI: TẮT").apply {
-                      setOnClickListener {
-                          autoBait = !autoBait
-                          text = if (autoBait) "MỒI: BẬT" else "MỒI: TẮT"
-                          baitDot.visibility = if (autoBait) View.VISIBLE else View.GONE
-                      }
-                  }
-
                   val closeBtn = compactBtn("✕ THOÁT").apply {
                       setOnClickListener { stopSelf() }
                   }
 
-                  // Ghim cố định phần đầu (Trạng thái + FPS + Bắt đầu) luôn thấy trên màn hình ngang
                   panelView.addView(statusText)
                   panelView.addView(diagText)
                   panelView.addView(toggleBtn)
 
-                  // Bọc toàn bộ nút tùy chọn & Hộp đen LOG trong ScrollView chống tràn màn hình ngang
                   val scrollContent = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                   }
@@ -2045,11 +2043,11 @@ jobs:
                   scrollContent.addView(logBtn)
                   scrollContent.addView(logBox)
                   scrollContent.addView(ecoBtn)
+                  scrollContent.addView(baitBtn)
                   scrollContent.addView(giantBtn)
                   scrollContent.addView(vibBtn)
                   scrollContent.addView(alert85Btn)
                   scrollContent.addView(filterBtn)
-                  scrollContent.addView(baitBtn)
                   scrollContent.addView(closeBtn)
 
                   val scrollView = ScrollView(this).apply {
@@ -2501,7 +2499,6 @@ jobs:
                                               lastHitX = -1
                                           }
 
-                                          // Mở khóa instantHit: hễ điểm >= Ngưỡng + 18% là GIẬT NGAY không cần chờ hasTwoPart!
                                           val instantHit = score >= (aiThresholdPct + 18).coerceAtMost(75)
                                           if (instantHit || consecutiveHits >= 2) {
                                               addLog("GIẬT ! $score% (2p=${res.hasTwoPart}, hit=$consecutiveHits)")
@@ -2587,7 +2584,7 @@ jobs:
                                               updateStatus("Chờ cá lên / thẻ (${elapsedCol / 1000}s)...")
                                           }
 
-                                          if (elapsedCol >= 2200L && attempt % 3 == 0 && isTopRightMenuVisibleFast()) {
+                                          if (elapsedCol >= 2000L && attempt % 3 == 0 && isTopRightMenuVisibleFast()) {
                                               menuReturned = true
                                               addLog("Menu đã hiện -> quăng lại")
                                               break
@@ -2600,12 +2597,20 @@ jobs:
                                           waitAfterCollect()
                                           state = BotState.CASTING
                                       } else if (!escaped && !menuReturned && giantFightEnabled) {
-                                          state = BotState.GIANT_FIGHT
+                                          // Chốt chặn cứng trước khi vào Kéo Co B6: nếu menu góc trên phải đang hiện -> TUYỆT ĐỐI KHÔNG VÀO (chống nhảy liên tục)
+                                          if (isTopRightMenuVisibleFast()) {
+                                              addLog("Menu đang hiện -> bỏ Kéo B6")
+                                              state = BotState.CASTING
+                                          } else {
+                                              state = BotState.GIANT_FIGHT
+                                          }
                                       } else if (!escaped && !menuReturned && lastStoreValid) {
-                                          addLog("Dự phòng bấm Bảo quản")
-                                          updateStatus("Dự phòng bấm Bảo quản")
-                                          tapPoint(lastStoreX, lastStoreY)
-                                          waitAfterCollect()
+                                          if (!isTopRightMenuVisibleFast()) {
+                                              addLog("Dự phòng bấm Bảo quản")
+                                              updateStatus("Dự phòng bấm Bảo quản")
+                                              tapPoint(lastStoreX, lastStoreY)
+                                              waitAfterCollect()
+                                          }
                                           state = BotState.CASTING
                                       } else {
                                           state = BotState.CASTING
@@ -2623,6 +2628,7 @@ jobs:
                                       val fightStart = SystemClock.elapsedRealtime()
                                       var lastPullMs = fightStart
                                       var lastFightOcrMs = 0L
+                                      var lastMenuCheckMs = fightStart
                                       var lastFightSeq = -1L
                                       var pullCount = 0
 
@@ -2642,6 +2648,15 @@ jobs:
                                               updateStatus(if (ocrEscaped) "🦈 Cá B6 thoát -> Quăng lại" else "🦈 Xong B6 -> Quăng lại")
                                               Thread.sleep(100)
                                               break
+                                          }
+
+                                          // Kiểm tra nhanh góc trên phải mỗi 1 giây: nếu menu hiện là thoát ngay -> không bao giờ đứng nhảy!
+                                          if (fNow - lastMenuCheckMs >= 1000L) {
+                                              lastMenuCheckMs = fNow
+                                              if (isTopRightMenuVisibleFast()) {
+                                                  addLog("B6: Menu hiện -> thoát")
+                                                  break
+                                              }
                                           }
 
                                           if (fNow - lastFightOcrMs >= 680L) {
@@ -2838,13 +2853,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v13.2 Solid"
+                      text = "FishBot v13.3 BubbleFix"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Cài đè giữ nguyên quyền & tọa độ chấm\n• Mở khóa giật ngay (>= Ngưỡng + 18%) + bắt chuẩn dấu ! nhỏ (Ng:25% | Ô:64)\n• Bảng nổi có thanh cuộn (thấy ngay 📋 LOG) + treo đêm vòng kín."
+                      text = "• Cài đè giữ nguyên quyền & tọa độ chấm\n• Diệt 100% bong bóng chat (kể cả có chữ đen cắt ngang & ban đêm)\n• Chặn đứng lỗi tự nhảy khi bật B6 + đưa nút MỒI lên trên cho dễ bấm."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 10, 0, 14)
@@ -2856,7 +2871,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v13.2"
+                      text = "▶ KHỞI ĐỘNG BOT v13.3"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -2936,8 +2951,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v13.2 Solid
+      - name: Upload APK v13.3 BubbleFix
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v13.2-SOLID
+          name: PlayTogether-FishBot-v13.3-BUBBLEFIX
           path: app/build/outputs/apk/debug/app-debug.apk
