@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v13.1 Pro (v12.1 Core + Fixed Keystore Update + Default Ng25/O64)
+name: Build Play Together Fishing Bot v13.2 Solid (Unlock InstantHit + Small ! Fix + Scrollable Panel)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v13.1 Pro
+      - name: Generate Android Project v13.2 Solid
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV131"
+          rootProject.name = "PlayTogetherBotV132"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 131
-                  versionName "13.1-PRO"
+                  versionCode 132
+                  versionName "13.2-SOLID"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v13.1 Pro</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v13.2 Solid</string>
           </resources>
           EOF
 
@@ -239,10 +239,10 @@ jobs:
           )
 
           /**
-           * Lõi nhận diện dấu ! ổn định (v12.1/v12.5 đã kiểm chứng):
-           * - Không bị nhảy điểm ảo 32% khi nền tĩnh/sóng nhẹ.
-           * - Chặn bong bóng chat an toàn (dải trắng ngang >= 24px), chặn người chạy ngang (Stationary-X),
-           *   và tự học lại nền khi đổi cảnh (Auto-Relearn BG chống kẹt M:0%).
+           * Lõi nhận diện dấu ! v13.2 Solid:
+           * - Hạ ngưỡng kích thước tối thiểu (totalFg>=6, bestSum>=6, bh>=5, upperRows>=3) để bắt chuẩn dấu ! nhỏ.
+           * - Bỏ chặn mép trái/phải, nới trần diện tích lên 58% để không bao giờ bị tụt M:0% trong ô 64dp.
+           * - Giữ nguyên chặn bong bóng chat (dải trắng ngang >= 24px) & tự học lại nền (Auto-Relearn BG).
            */
           class TwoPartMarkDetector {
               val gSize = 64
@@ -321,7 +321,7 @@ jobs:
                               whiteRun = 0
                           }
 
-                          val isWhiteNoise = (minC > 222 && chroma < 22)
+                          val isWhiteNoise = (minC > 224 && chroma < 20)
                           val isBlackText = (maxC < 42 && chroma < 18)
 
                           val dC = abs(r - bgR[i]) + abs(g - bgG[i]) + abs(b - bgB[i])
@@ -341,7 +341,7 @@ jobs:
 
                   if (chatBubbleRows >= 6) return zero
 
-                  if (totalFg > (area * 38) / 100) {
+                  if (totalFg > (area * 58) / 100) {
                       globalShiftFrames++
                       if (globalShiftFrames >= 8) {
                           for (i in 0 until area) {
@@ -358,7 +358,7 @@ jobs:
                       globalShiftFrames = 0
                   }
 
-                  if (totalFg < 14) return zero
+                  if (totalFg < 6) return zero
 
                   val stripW = 11
                   var bestX0 = 0
@@ -373,7 +373,7 @@ jobs:
                           bestX0 = x - stripW + 1
                       }
                   }
-                  if (bestSum < 14) return zero
+                  if (bestSum < 6) return zero
 
                   val x1 = (bestX0 + stripW - 1).coerceAtMost(gSize - 1)
 
@@ -403,13 +403,11 @@ jobs:
                       }
                   }
 
-                  if (minX <= 1 || maxX >= gSize - 2) return zero
-
                   val bh = maxY - minY + 1
                   val bw = (maxX - minX + 1).coerceAtLeast(1)
-                  if (bh < 8 || bh > 56) return zero
+                  if (bh < 5 || bh > 60) return zero
                   val aspect = bh.toFloat() / bw.toFloat()
-                  if (aspect < 1.35f) return zero
+                  if (aspect < 1.25f) return zero
 
                   val leftStart = (bestX0 - 5).coerceAtLeast(0)
                   val leftEnd = (bestX0 - 1).coerceAtLeast(0)
@@ -430,7 +428,7 @@ jobs:
                       }
                   }
                   val marginRatio = if (marginArea > 0) marginFg.toFloat() / marginArea else 0f
-                  if (marginRatio > 0.28f) return zero
+                  if (marginRatio > 0.30f) return zero
 
                   var hasTwoPart = false
                   var upperRows = 0
@@ -442,7 +440,7 @@ jobs:
                       when (phase) {
                           0 -> {
                               if (hasPx) upperRows++
-                              else if (upperRows >= 5) {
+                              else if (upperRows >= 3) {
                                   phase = 1
                                   gapRows = 1
                               }
@@ -463,7 +461,7 @@ jobs:
                           }
                       }
                   }
-                  if (upperRows >= 5 && gapRows in 1..8 && lowerRows in 1..10) {
+                  if (upperRows >= 3 && gapRows in 1..8 && lowerRows in 1..10) {
                       hasTwoPart = true
                   }
 
@@ -472,7 +470,7 @@ jobs:
 
                   var score = 26
                   if (hasTwoPart) score += 26
-                  if (aspect >= 1.9f) score += 10
+                  if (aspect >= 1.8f) score += 10
                   if (marginRatio < 0.08f) score += 12 else if (marginRatio < 0.16f) score += 6
                   if (concentration > 0.65f) score += 8
                   score += ((avgDelta - 18f) * 0.48f).toInt().coerceIn(0, 26)
@@ -1063,6 +1061,7 @@ jobs:
           import android.widget.Button
           import android.widget.ImageView
           import android.widget.LinearLayout
+          import android.widget.ScrollView
           import android.widget.TextView
           import androidx.core.app.NotificationCompat
           import java.nio.ByteBuffer
@@ -1330,7 +1329,7 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v13.1 Pro sẵn sàng")
+                          addLog("v13.2 Solid sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1437,7 +1436,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v13.1 Pro sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v13.2 Solid sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1676,7 +1675,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV131",
+                      "FishBotV132",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1742,17 +1741,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v131"
+                  val channelId = "fish_bot_v132"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v13.1 Pro", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v13.2 Solid", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v13.1 Pro")
-                      .setContentText("Lõi ! ổn định • Ng:25% Ô:64 • Vòng kín chuyên nghiệp")
+                      .setContentTitle("FishBot v13.2 Solid")
+                      .setContentText("Mở khóa giật ngay • Bắt dấu ! nhỏ • Treo đêm ổn định")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(131, notif)
+                  startForeground(132, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -1820,7 +1819,6 @@ jobs:
 
               private fun setupOverlays() {
                   val lp = getSharedPreferences("fishbot_layout", Context.MODE_PRIVATE)
-                  // Áp dụng mặc định Ng:25% và Ô:64 một lần cho v13.1 để bạn không phải chỉnh tay
                   if (!lp.getBoolean("v131_defaults_set", false)) {
                       aiThresholdPct = 25
                       roiSizeDp = 64
@@ -1854,8 +1852,32 @@ jobs:
                       maxLines = 2
                   }
 
+                  toggleBtn = compactBtn("▶ BẮT ĐẦU").apply {
+                      setOnClickListener {
+                          if (!isRunning && AutoTapService.instance == null) {
+                              updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
+                              return@setOnClickListener
+                          }
+                          isRunning = !isRunning
+                          text = if (isRunning) "⏹ DỪNG" else "▶ BẮT ĐẦU"
+                          setMarkersTouchable(!isRunning)
+                          if (isRunning) {
+                              acquireWakeLockSafe()
+                              initOrResizeDisplay(forceRecreate = false)
+                              syncRoiRectFromView()
+                              addLog("Bắt đầu câu (Ng:$aiThresholdPct% Ô:$roiSizeDp)")
+                              startBotLoop()
+                          } else {
+                              isWaitingBite = false
+                              vibDetector.arm(false)
+                              addLog("Dừng câu")
+                              releaseWakeLockSafe()
+                          }
+                      }
+                  }
+
                   previewImg = ImageView(this).apply {
-                      layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                      layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
                           gravity = Gravity.CENTER_HORIZONTAL
                           topMargin = dp(2)
                           bottomMargin = dp(2)
@@ -1947,28 +1969,19 @@ jobs:
                   roiRow.addView(roiSizeText)
                   roiRow.addView(btnRoiPlus)
 
-                  toggleBtn = compactBtn("▶ BẮT ĐẦU").apply {
+                  logBtn = compactBtn("📋 LOG: ẨN").apply {
                       setOnClickListener {
-                          if (!isRunning && AutoTapService.instance == null) {
-                              updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
-                              return@setOnClickListener
-                          }
-                          isRunning = !isRunning
-                          text = if (isRunning) "⏹ DỪNG" else "▶ BẮT ĐẦU"
-                          setMarkersTouchable(!isRunning)
-                          if (isRunning) {
-                              acquireWakeLockSafe()
-                              initOrResizeDisplay(forceRecreate = false)
-                              syncRoiRectFromView()
-                              addLog("Bắt đầu câu (Ng:$aiThresholdPct% Ô:$roiSizeDp)")
-                              startBotLoop()
-                          } else {
-                              isWaitingBite = false
-                              vibDetector.arm(false)
-                              addLog("Dừng câu")
-                              releaseWakeLockSafe()
+                          showLogBox = !showLogBox
+                          text = if (showLogBox) "📋 LOG: HIỆN" else "📋 LOG: ẨN"
+                          logBox.visibility = if (showLogBox) View.VISIBLE else View.GONE
+                          if (showLogBox) {
+                              synchronized(logLock) { logBox.text = logLines.joinToString("\n") }
                           }
                       }
+                  }
+
+                  ecoBtn = compactBtn("🔋 PIN: TẮT").apply {
+                      setOnClickListener { applyEcoMode(!ecoMode) }
                   }
 
                   giantBtn = compactBtn("🦈 B6: TẮT").apply {
@@ -1980,21 +1993,6 @@ jobs:
 
                   vibBtn = compactBtn("📳 RUNG: TẮT").apply {
                       setOnClickListener { toggleVibMode() }
-                  }
-
-                  ecoBtn = compactBtn("🔋 PIN: TẮT").apply {
-                      setOnClickListener { applyEcoMode(!ecoMode) }
-                  }
-
-                  logBtn = compactBtn("📋 LOG: ẨN").apply {
-                      setOnClickListener {
-                          showLogBox = !showLogBox
-                          text = if (showLogBox) "📋 LOG: HIỆN" else "📋 LOG: ẨN"
-                          logBox.visibility = if (showLogBox) View.VISIBLE else View.GONE
-                          if (showLogBox) {
-                              synchronized(logLock) { logBox.text = logLines.joinToString("\n") }
-                          }
-                      }
                   }
 
                   alert85Btn = compactBtn("🔔85%: TẮT").apply {
@@ -2032,21 +2030,36 @@ jobs:
                       setOnClickListener { stopSelf() }
                   }
 
+                  // Ghim cố định phần đầu (Trạng thái + FPS + Bắt đầu) luôn thấy trên màn hình ngang
                   panelView.addView(statusText)
                   panelView.addView(diagText)
-                  panelView.addView(previewImg)
-                  panelView.addView(logBox)
-                  panelView.addView(threshRow)
-                  panelView.addView(roiRow)
                   panelView.addView(toggleBtn)
-                  panelView.addView(giantBtn)
-                  panelView.addView(vibBtn)
-                  panelView.addView(ecoBtn)
-                  panelView.addView(logBtn)
-                  panelView.addView(alert85Btn)
-                  panelView.addView(filterBtn)
-                  panelView.addView(baitBtn)
-                  panelView.addView(closeBtn)
+
+                  // Bọc toàn bộ nút tùy chọn & Hộp đen LOG trong ScrollView chống tràn màn hình ngang
+                  val scrollContent = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                  }
+                  scrollContent.addView(previewImg)
+                  scrollContent.addView(threshRow)
+                  scrollContent.addView(roiRow)
+                  scrollContent.addView(logBtn)
+                  scrollContent.addView(logBox)
+                  scrollContent.addView(ecoBtn)
+                  scrollContent.addView(giantBtn)
+                  scrollContent.addView(vibBtn)
+                  scrollContent.addView(alert85Btn)
+                  scrollContent.addView(filterBtn)
+                  scrollContent.addView(baitBtn)
+                  scrollContent.addView(closeBtn)
+
+                  val scrollView = ScrollView(this).apply {
+                      layoutParams = LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          dp(200)
+                      )
+                      addView(scrollContent)
+                  }
+                  panelView.addView(scrollView)
 
                   panelParams = createOverlayParams(
                       dp(156), WindowManager.LayoutParams.WRAP_CONTENT,
@@ -2350,7 +2363,6 @@ jobs:
 
                                       updateStatus("Quăng cần... (Cá: $catchCount)")
                                       tapDotCenter(castDot)
-                                      // Chờ 750ms để tắt hẳn hoạt ảnh vung cần & bọt nước -> tuyệt đối không giật ảo lúc mới quăng
                                       Thread.sleep(750)
 
                                       val menuStillUp = isTopRightMenuVisibleFast()
@@ -2478,7 +2490,7 @@ jobs:
                                           if (score > lastPeakPct) lastPeakPct = score
 
                                           if (score >= aiThresholdPct) {
-                                              if (lastHitX == -1 || abs(res.centerX - lastHitX) <= 4) {
+                                              if (lastHitX == -1 || abs(res.centerX - lastHitX) <= 5) {
                                                   consecutiveHits++
                                               } else {
                                                   consecutiveHits = 1
@@ -2489,9 +2501,10 @@ jobs:
                                               lastHitX = -1
                                           }
 
-                                          val instantHit = res.hasTwoPart && score >= (aiThresholdPct + 14).coerceAtMost(84)
+                                          // Mở khóa instantHit: hễ điểm >= Ngưỡng + 18% là GIẬT NGAY không cần chờ hasTwoPart!
+                                          val instantHit = score >= (aiThresholdPct + 18).coerceAtMost(75)
                                           if (instantHit || consecutiveHits >= 2) {
-                                              addLog("GIẬT ! $score% (2p=${res.hasTwoPart})")
+                                              addLog("GIẬT ! $score% (2p=${res.hasTwoPart}, hit=$consecutiveHits)")
                                               updateStatus("THẤY ! ($score%) -> GIẬT NGAY!", Color.parseColor("#2E7D32"))
                                               state = BotState.REELING
                                               continue
@@ -2825,13 +2838,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v13.1 Pro"
+                      text = "FishBot v13.2 Solid"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Cài đè giữ nguyên quyền (khóa ký cố định)\n• Mặc định Ng: 25% | Ô: 64 + lõi ! ổn định (hết giật ảo lúc mới quăng)\n• Vòng kín chống đơ sau Bảo quản, chờ cá hiếm/thẻ tới 9s + 📳 RUNG + 📋 LOG."
+                      text = "• Cài đè giữ nguyên quyền & tọa độ chấm\n• Mở khóa giật ngay (>= Ngưỡng + 18%) + bắt chuẩn dấu ! nhỏ (Ng:25% | Ô:64)\n• Bảng nổi có thanh cuộn (thấy ngay 📋 LOG) + treo đêm vòng kín."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 10, 0, 14)
@@ -2843,7 +2856,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v13.1"
+                      text = "▶ KHỞI ĐỘNG BOT v13.2"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -2923,8 +2936,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v13.1 Pro
+      - name: Upload APK v13.2 Solid
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v13.1-PRO
+          name: PlayTogether-FishBot-v13.2-SOLID
           path: app/build/outputs/apk/debug/app-debug.apk
