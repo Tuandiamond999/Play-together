@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v11.6 Fast-Cycle (Turbo-Charge Fix + 2x Faster Collect/Cast)
+name: Build Play Together Fishing Bot v11.7 Immortal-AFK (Never Auto-Stop + Fast Collect + Charging Fix)
 
 on:
   push:
@@ -39,7 +39,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v11.6 Fast-Cycle
+      - name: Generate Android Project v11.7 Immortal-AFK
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -60,7 +60,7 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = "PlayTogetherBotV116"
+          rootProject.name = "PlayTogetherBotV117"
           include ':app'
           EOF
 
@@ -91,8 +91,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 116
-                  versionName "11.6-FAST"
+                  versionCode 117
+                  versionName "11.7-IMMORTAL"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -128,8 +128,8 @@ jobs:
 
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
-              <string name="app_name">FishBot v11.6</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v11.6 Fast-Cycle</string>
+              <string name="app_name">FishBot v11.7</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v11.7 Immortal-AFK</string>
           </resources>
           EOF
 
@@ -909,6 +909,8 @@ jobs:
 
           class GeminiVisionAgent(private val apiKey: String) {
 
+              fun hasKey(): Boolean = apiKey.isNotBlank()
+
               fun analyzeStuckScreen(bmp: Bitmap, screenW: Int, screenH: Int): VlmAction {
                   if (apiKey.isBlank()) {
                       return VlmAction(false, 0f, 0f, "Chưa có API Key")
@@ -1024,7 +1026,6 @@ jobs:
               fun tapHumanized(x: Float, y: Float, onResult: ((String) -> Unit)? = null) {
                   val jitterX = Random.nextInt(-3, 4).toFloat()
                   val jitterY = Random.nextInt(-3, 4).toFloat()
-                  // 38-58ms: bấm chắc tay, chống hụt chạm khi đang cắm sạc nhanh 67W
                   val duration = Random.nextLong(38L, 58L)
                   val tx = (x + jitterX).coerceAtLeast(5f)
                   val ty = (y + jitterY).coerceAtLeast(5f)
@@ -1213,13 +1214,11 @@ jobs:
                       currentFps = frameCounter.getAndSet(0)
                       readBatteryStats()
 
-                      // Khi vừa cắm/rút sạc: tự reset nền ô đỏ để thích nghi ngay với thay đổi sáng/màu
                       if (prevChargingState != null && prevChargingState != isCharging) {
                           twoPartDetector.reset()
                       }
                       prevChargingState = isCharging
 
-                      // Chống kẹt khung hình khi cắm sạc nhanh 67W: nếu FPS=0 liên tục 4s thì tạo lại VirtualDisplay sạch
                       if (isRunning && projectionAlive) {
                           if (currentFps == 0) {
                               zeroFpsSeconds++
@@ -1459,7 +1458,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v11.6 Fast sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v11.7 Immortal sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1586,7 +1585,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV116",
+                      "FishBotV117",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1620,17 +1619,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v116"
+                  val channelId = "fish_bot_v117"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v11.6 Fast-Cycle", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v11.7 Immortal-AFK", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v11.6 Fast-Cycle")
-                      .setContentText("Thu hoạch & thả cần nhanh gấp đôi • Chống tịt khi cắm sạc 67W")
+                      .setContentTitle("FishBot v11.7 Immortal-AFK")
+                      .setContentText("Tự hồi phục khi kẹt/nóng • Không bao giờ tự dừng treo đêm")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(116, notif)
+                  startForeground(117, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -2090,20 +2089,13 @@ jobs:
                           try {
                               val now = SystemClock.elapsedRealtime()
 
-                              val hardStopTemp = if (isCharging) 49.0f else 45.5f
-                              val softPauseTemp = if (isCharging) 46.0f else 42.5f
-                              val resumeTemp = if (isCharging) 43.0f else 39.5f
-
-                              if (batteryTempC >= hardStopTemp) {
-                                  updateStatus("DỪNG AN TOÀN: Pin nóng ${batteryTempC.toInt()}°C!", Color.RED)
-                                  isRunning = false
-                                  break
-                              } else if (batteryTempC >= softPauseTemp && state == BotState.CASTING) {
-                                  val coolSec = if (isCharging) 30 else 120
-                                  updateStatus("Pin ${batteryTempC.toInt()}°C -> Nghỉ ${coolSec}s hạ nhiệt...", Color.parseColor("#E65100"))
-                                  for (sec in 0 until coolSec) {
-                                      if (!isRunning || batteryTempC <= resumeTemp) break
-                                      Thread.sleep(1000)
+                              // Thermal Guard tự hồi phục: KHÔNG BAO GIỜ tự tắt chết bot, chỉ nghỉ chờ nguội rồi tự chạy lại
+                              val softPauseTemp = if (isCharging) 46.0f else 43.5f
+                              val resumeTemp = if (isCharging) 42.5f else 40.0f
+                              if (batteryTempC >= softPauseTemp && state == BotState.CASTING) {
+                                  while (isRunning && batteryTempC > resumeTemp) {
+                                      updateStatus("Pin ${batteryTempC.toInt()}°C -> Chờ hạ nhiệt...", Color.parseColor("#E65100"))
+                                      Thread.sleep(5000)
                                   }
                                   continue
                               }
@@ -2154,9 +2146,10 @@ jobs:
 
                                       updateStatus("Quăng cần... (Cá: $catchCount)")
                                       tapDotCenter(castDot)
-                                      Thread.sleep(460)
+                                      // Chờ 620ms đủ để menu góc trên phải ẩn hẳn -> tránh báo kẹt giả
+                                      Thread.sleep(620)
 
-                                      val checkBmp = grabHalfFullFrame(160L)
+                                      val checkBmp = grabHalfFullFrame(180L)
                                       if (checkBmp != null) {
                                           val items = ocrHelper?.scanScaled(checkBmp, screenW, screenH, getPanelExcludeRect(), 0f) ?: emptyList()
                                           val keepItem = ocrHelper?.findCollectOrRewardButton(items, screenH)
@@ -2180,12 +2173,12 @@ jobs:
                                           }
                                           if (menuStillUp) {
                                               failedCastCount++
-                                              updateStatus("Chưa thả được cần ($failedCastCount/3)")
-                                              if (failedCastCount >= 3) {
+                                              updateStatus("Chưa thả được cần ($failedCastCount/5)")
+                                              if (failedCastCount >= 5) {
                                                   state = BotState.VLM_RECOVERY
                                                   continue
                                               }
-                                              Thread.sleep(240)
+                                              Thread.sleep(300)
                                               continue
                                           } else {
                                               failedCastCount = 0
@@ -2344,32 +2337,36 @@ jobs:
 
                                   BotState.VLM_RECOVERY -> {
                                       vlmAttempts++
-                                      if (vlmAttempts > 3) {
-                                          updateStatus("DỪNG AN TOÀN: Kẹt/Captcha!", Color.RED)
-                                          isRunning = false
-                                          break
-                                      }
-                                      updateStatus("Gọi Gemini AI xử lý kẹt ($vlmAttempts/3)...", Color.parseColor("#1565C0"))
-                                      setOverlaysVisible(false)
-                                      Thread.sleep(100)
-                                      val bmp = grabHalfFullFrame(200L)
-                                      setOverlaysVisible(true)
+                                      if (vlmAgent?.hasKey() == true && vlmAttempts <= 2) {
+                                          updateStatus("Gọi Gemini AI gỡ kẹt ($vlmAttempts/2)...", Color.parseColor("#1565C0"))
+                                          setOverlaysVisible(false)
+                                          Thread.sleep(100)
+                                          val bmp = grabHalfFullFrame(200L)
+                                          setOverlaysVisible(true)
 
-                                      if (bmp != null) {
-                                          val act = vlmAgent?.analyzeStuckScreen(bmp, screenW, screenH)
-                                          bmp.recycle()
-                                          if (act != null && act.shouldTap) {
-                                              updateStatus("AI bấm: ${act.reason}", Color.parseColor("#2E7D32"))
-                                              tapPoint(act.x, act.y)
-                                              Thread.sleep(1100)
-                                              failedCastCount = 0
-                                              state = BotState.CASTING
-                                              continue
-                                          } else {
-                                              updateStatus("AI: ${act?.reason ?: "Không xử lý được"}", Color.RED)
-                                              Thread.sleep(1500)
+                                          if (bmp != null) {
+                                              val act = vlmAgent?.analyzeStuckScreen(bmp, screenW, screenH)
+                                              bmp.recycle()
+                                              if (act != null && act.shouldTap) {
+                                                  updateStatus("AI bấm: ${act.reason}", Color.parseColor("#2E7D32"))
+                                                  tapPoint(act.x, act.y)
+                                                  Thread.sleep(1000)
+                                                  failedCastCount = 0
+                                                  vlmAttempts = 0
+                                                  state = BotState.CASTING
+                                                  continue
+                                              }
                                           }
                                       }
+
+                                      // Tự gỡ kẹt không cần API Key & KHÔNG BAO GIỜ tự tắt bot
+                                      updateStatus("Tự gỡ kẹt -> thử đóng popup & câu tiếp...", Color.parseColor("#E65100"))
+                                      tapPoint(screenW * 0.861f, screenH * 0.072f)
+                                      Thread.sleep(500)
+                                      tapPoint(screenW * 0.50f, screenH * 0.12f)
+                                      Thread.sleep(6000)
+                                      failedCastCount = 0
+                                      vlmAttempts = 0
                                       state = BotState.CASTING
                                   }
 
@@ -2471,13 +2468,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v11.6 Fast-Cycle"
+                      text = "FishBot v11.7 Immortal-AFK"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Thu hoạch (Bảo quản) & Thả cần nhanh gấp đôi\n• Chống tịt khi cắm sạc 67W: tự reset nền, tự khôi phục khung hình & chạm chắc tay 38-58ms\n• Giữ nguyên lõi nhận diện dấu ! chuẩn xác của v11.5."
+                      text = "• Xóa bỏ hoàn toàn lệnh tự dừng chết: gặp kẹt hay nóng pin sẽ tự gỡ / tự chờ nguội rồi câu tiếp\n• Sửa lỗi báo kẹt giả sau khi bấm CÂU (620ms)\n• Giữ tốc độ bấm Bảo quản siêu nhanh + chống tịt khi cắm sạc 67W."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 10, 0, 18)
@@ -2509,7 +2506,7 @@ jobs:
                   }
 
                   val btnAccess = Button(this).apply {
-                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v11.6)"
+                      text = "2. Bật Hỗ trợ tiếp cận (FishBot v11.7)"
                       setOnClickListener {
                           startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                       }
@@ -2527,7 +2524,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "3. Khởi động Bảng điều khiển v11.6"
+                      text = "3. Khởi động Bảng điều khiển v11.7"
                       setOnClickListener {
                           prefs.edit().putString("gemini_api_key", apiInput.text.toString().trim()).apply()
                           if (!Settings.canDrawOverlays(this@MainActivity)) {
@@ -2573,8 +2570,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v11.6 Fast-Cycle
+      - name: Upload APK v11.7 Immortal-AFK
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v11.6-FAST
+          name: PlayTogether-FishBot-v11.7-IMMORTAL
           path: app/build/outputs/apk/debug/app-debug.apk
