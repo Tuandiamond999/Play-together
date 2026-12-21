@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v14.0 RaritySell (Beige Circle AutoSell + FreshFrame)
+name: Build Play Together Fishing Bot v14.2 BeigeAll (Sell All Beige Circle Fish)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v14.0 RaritySell
+      - name: Generate Android Project v14.2 BeigeAll
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV140"
+          rootProject.name = "PlayTogetherBotV142"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 140
-                  versionName "14.0-RARITYSELL"
+                  versionCode 142
+                  versionName "14.2-BEIGEALL"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v14.0 RaritySell</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v14.2 BeigeAll</string>
           </resources>
           EOF
 
@@ -781,23 +781,13 @@ jobs:
 
               fun hasSpecialFishKeyword(items: List<OcrItem>, screenW: Int, screenH: Int): Boolean {
                   return items.any {
-                      it.cx > screenW * 0.58f && it.cy < screenH * 0.72f && (
+                      it.cx > screenW * 0.58f && it.cy < screenH * 0.74f && (
                           it.norm.contains("dot bien") ||
                           it.norm.contains("vuong mien") ||
                           it.norm.contains("khong lo") ||
                           it.norm.contains("yeu tinh") ||
                           it.norm.contains("mutant") ||
                           it.norm.contains("crown")
-                      )
-                  }
-              }
-
-              fun hasNoVariantText(items: List<OcrItem>, screenW: Int, screenH: Int): Boolean {
-                  return items.any {
-                      it.cx > screenW * 0.62f &&
-                      it.cy in (screenH * 0.45f)..(screenH * 0.72f) && (
-                          it.norm.contains("khong") ||
-                          it.norm.contains("none")
                       )
                   }
               }
@@ -1192,6 +1182,12 @@ jobs:
                   val step: Int
               )
 
+              private data class CircleColorStats(
+                  val isCommonBeige: Boolean,
+                  val beigePx: Int,
+                  val rarePx: Int
+              )
+
               private lateinit var windowManager: WindowManager
               private lateinit var panelView: LinearLayout
               private lateinit var panelParams: WindowManager.LayoutParams
@@ -1282,7 +1278,7 @@ jobs:
               @Volatile private var isRunning = false
               @Volatile private var isWaitingBite = false
               @Volatile private var antiWaveStrict = false
-              // 0 = TẮT, 1 = THƯỜNG (vòng nâu nhạt), 2 = <=50, 3 = <=100, 4 = TẤT CẢ
+              // 0 = TẮT, 1 = THƯỜNG (cứ vòng nâu nhạt là bán tuốt), 2 = <=50, 3 = <=100, 4 = TẤT CẢ
               @Volatile private var autoSellMode = 1
               @Volatile private var giantFightEnabled = true
               @Volatile private var vibMode = false
@@ -1508,7 +1504,7 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v14.0 RaritySell sẵn sàng")
+                          addLog("v14.2 BeigeAll sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1616,7 +1612,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v14.0 RaritySell sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v14.2 BeigeAll sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1855,7 +1851,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV140",
+                      "FishBotV142",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1902,64 +1898,60 @@ jobs:
               }
 
               /**
-               * Nhận diện vòng tròn nền màu nâu nhạt/be của Cá Thường trên thẻ cá vừa câu lên.
-               * Trả về true nếu là cá thường (nâu nhạt), false nếu là cá xanh lá / xanh dương / tím / vàng.
+               * Đo màu vùng vòng tròn độ hiếm phía sau con cá trên thẻ.
+               * Nới tỷ lệ beige >= rare để cá đóng băng/đột biến thân xanh trong vòng nâu nhạt vẫn nhận chuẩn là nâu nhạt.
                */
-              private fun isCommonBeigeCircleOnCard(crop: CropResult): Boolean {
+              private fun analyzeCircleColorOnCard(crop: CropResult): CircleColorStats {
                   val bmp = crop.bmp
                   val bw = bmp.width
                   val bh = bmp.height
-                  if (bw < 40 || bh < 40) return false
+                  if (bw < 40 || bh < 40) return CircleColorStats(false, 0, 0)
 
-                  val sx0 = (((screenW * 0.78f).toInt() - crop.offsetX) / crop.step).coerceIn(0, bw - 2)
-                  val sx1 = (((screenW * 0.91f).toInt() - crop.offsetX) / crop.step).coerceIn(sx0 + 2, bw)
-                  val sy0 = (((screenH * 0.19f).toInt() - crop.offsetY) / crop.step).coerceIn(0, bh - 2)
-                  val sy1 = (((screenH * 0.39f).toInt() - crop.offsetY) / crop.step).coerceIn(sy0 + 2, bh)
+                  val sx0 = (((screenW * 0.77f).toInt() - crop.offsetX) / crop.step).coerceIn(0, bw - 2)
+                  val sx1 = (((screenW * 0.92f).toInt() - crop.offsetX) / crop.step).coerceIn(sx0 + 2, bw)
+                  val sy0 = (((screenH * 0.17f).toInt() - crop.offsetY) / crop.step).coerceIn(0, bh - 2)
+                  val sy1 = (((screenH * 0.40f).toInt() - crop.offsetY) / crop.step).coerceIn(sy0 + 2, bh)
 
                   val w = sx1 - sx0
                   val h = sy1 - sy0
-                  if (w < 10 || h < 10) return false
+                  if (w < 10 || h < 10) return CircleColorStats(false, 0, 0)
 
                   val px = IntArray(w * h)
                   bmp.getPixels(px, 0, w, sx0, sy0, w, h)
 
                   var beigePx = 0
-                  var rareColorPx = 0
-                  var totalSampled = 0
+                  var rarePx = 0
 
                   for (y in 0 until h step 2) {
                       val rowOff = y * w
                       for (x in 0 until w step 2) {
-                          totalSampled++
                           val p = px[rowOff + x]
                           val r = (p shr 16) and 0xFF
                           val g = (p shr 8) and 0xFF
                           val b = p and 0xFF
 
-                          // Bỏ qua nền trắng của thẻ
-                          if (r > 244 && g > 244 && b > 244) continue
+                          // Bỏ qua nền trắng tinh của thẻ
+                          if (r > 246 && g > 246 && b > 246) continue
 
-                          // Nâu nhạt / be đặc trưng của ô cá thường: R~222-242, G~216-238, B~192-222
-                          val isBeige = (r in 205..244 && g in 198..240 && b in 176..224 &&
-                              r >= g && g >= b && (r - b) in 8..34 && abs(r - g) <= 14)
+                          // Nâu nhạt / be đặc trưng của ô cá thường
+                          val isBeige = (r in 192..246 && g in 186..243 && b in 162..228 &&
+                              r >= b + 4 && (r - b) <= 44 && abs(r - g) <= 18)
 
-                          // Các màu vòng hiếm: Xanh lá, Xanh dương, Tím, Hồng, Vàng đậm
-                          val isGreen = (g > r + 18 && g > b + 35)
-                          val isBlue = (b > r + 22 && g > r + 12)
-                          val isPurple = (r > g + 22 && b > g + 22)
+                          // Các màu vòng hiếm: Xanh lá, Xanh dương/Cyan, Tím/Hồng
+                          val isGreen = (g > r + 15 && g > b + 28)
+                          val isBlue = (b > r + 20 && g > r + 8)
+                          val isPurple = (r > g + 18 && b > g + 18)
 
                           if (isBeige) {
                               beigePx++
                           } else if (isGreen || isBlue || isPurple) {
-                              rareColorPx++
+                              rarePx++
                           }
                       }
                   }
 
-                  if (totalSampled == 0) return false
-                  val beigeRatio = beigePx.toFloat() / totalSampled.toFloat()
-                  val rareRatio = rareColorPx.toFloat() / totalSampled.toFloat()
-                  return beigeRatio >= 0.14f && rareRatio < 0.08f
+                  val isCommon = (beigePx >= 20 && beigePx >= rarePx)
+                  return CircleColorStats(isCommon, beigePx, rarePx)
               }
 
               private fun isTopRightMenuVisibleFast(minFreshMs: Long = 0L): Boolean {
@@ -2143,17 +2135,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v140"
+                  val channelId = "fish_bot_v142"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v14.0 RaritySell", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v14.2 BeigeAll", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v14.0 RaritySell")
-                      .setContentText("Bán sạch cá thường (vòng nâu nhạt) • Giữ cá hiếm/đột biến")
+                      .setContentTitle("FishBot v14.2 BeigeAll")
+                      .setContentText("Cứ vòng nâu nhạt là bán tuốt (cả vương miện/đóng băng/đột biến)")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(140, notif)
+                  startForeground(142, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -3014,6 +3006,7 @@ jobs:
                                       var bossDetected = false
                                       var storedLabel = "Bảo quản"
                                       var attempt = 0
+                                      var cardSettled = false
                                       var priceRetryCount = 0
                                       val maxCollectWait = 9000L
 
@@ -3029,7 +3022,7 @@ jobs:
                                               }
                                           }
 
-                                          val sharpPass = (attempt % 3 != 0)
+                                          val sharpPass = (attempt % 3 != 0) || cardSettled
                                           val crop = if (sharpPass) {
                                               grabCrop(
                                                   (screenW * 0.58f).toInt(),
@@ -3037,7 +3030,7 @@ jobs:
                                                   (screenW * 0.99f).toInt(),
                                                   (screenH * 0.98f).toInt(),
                                                   step = 1,
-                                                  waitMs = 150L
+                                                  waitMs = 160L
                                               )
                                           } else {
                                               grabCrop(
@@ -3051,7 +3044,7 @@ jobs:
                                           }
 
                                           if (crop != null) {
-                                              val isCommonBeige = if (sharpPass) isCommonBeigeCircleOnCard(crop) else false
+                                              val circleStats = if (sharpPass) analyzeCircleColorOnCard(crop) else CircleColorStats(false, 0, 0)
                                               val items = try {
                                                   ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 950L) ?: emptyList()
                                               } finally {
@@ -3069,59 +3062,64 @@ jobs:
 
                                               val sellItem = ocrHelper?.findSellNowButton(items, screenW, screenH)
                                               val collectItem = ocrHelper?.findCollectOrRewardButton(items, screenH)
+                                              val isFishCard = (sellItem != null) || (collectItem != null && ocrHelper?.isStoreFishButton(collectItem) == true)
 
-                                              if (autoSellMode > 0 && sellItem != null) {
+                                              if (autoSellMode > 0 && isFishCard && !cardSettled) {
+                                                  cardSettled = true
+                                                  Thread.sleep(380)
+                                                  continue
+                                              }
+
+                                              if (autoSellMode > 0 && isFishCard) {
                                                   val hasSpecial = ocrHelper?.hasSpecialFishKeyword(items, screenW, screenH) == true
-                                                  val noVar = ocrHelper?.hasNoVariantText(items, screenW, screenH) == true
                                                   val price = ocrHelper?.findFishPriceOnCard(items, screenW, screenH)
+                                                  val sellX = sellItem?.cx ?: ((collectItem?.cx ?: (screenW * 0.865f)) - screenW * 0.105f)
+                                                  val sellY = sellItem?.cy ?: (collectItem?.cy ?: (screenH * 0.845f))
 
                                                   if (autoSellMode == 4) {
                                                       soldCount++
                                                       storedLabel = "Bán tất (${price ?: 0}đ)"
                                                       addLog("💰 Bán tất (${price ?: "?"}đ)")
                                                       updateStatus("💰 Bán ngay...", Color.parseColor("#2E7D32"))
-                                                      tapPoint(sellItem.cx, sellItem.cy)
+                                                      tapPoint(sellX, sellY)
                                                       confirmSellCompleteOk()
                                                       stored = true
                                                       break
                                                   }
 
-                                                  if (hasSpecial) {
-                                                      addLog("Giữ cá đặc biệt (${price ?: "?"}đ)")
-                                                  } else if (autoSellMode == 1) {
-                                                      // Chế độ bán sạch Cá Thường (vòng tròn màu nâu nhạt, không biến thể)
-                                                      if (!sharpPass) {
-                                                          continue
-                                                      }
-                                                      if (isCommonBeige && noVar) {
+                                                  if (autoSellMode == 1) {
+                                                      // Cứ vòng tròn nâu nhạt là bán tuốt (bỏ qua mọi từ khóa vương miện/đóng băng/đột biến)
+                                                      if (circleStats.isCommonBeige) {
                                                           soldCount++
-                                                          storedLabel = "Bán thường (${price ?: 0}đ)"
-                                                          addLog("💰 Bán thường (nâu nhạt, ${price ?: "?"}đ)")
-                                                          updateStatus("💰 Bán cá thường...", Color.parseColor("#2E7D32"))
-                                                          tapPoint(sellItem.cx, sellItem.cy)
+                                                          storedLabel = "Bán nâu nhạt (${price ?: 0}đ)"
+                                                          addLog("💰 Bán nâu nhạt (be=${circleStats.beigePx}, hiếm=${circleStats.rarePx})")
+                                                          updateStatus("💰 Bán vòng nâu nhạt...", Color.parseColor("#2E7D32"))
+                                                          tapPoint(sellX, sellY)
                                                           confirmSellCompleteOk()
                                                           stored = true
                                                           break
                                                       } else {
-                                                          addLog("Giữ cá hiếm/biến thể (beige=$isCommonBeige, noVar=$noVar)")
+                                                          addLog("Giữ vòng hiếm (be=${circleStats.beigePx}, hiếm=${circleStats.rarePx})")
                                                       }
+                                                  } else if (hasSpecial) {
+                                                      addLog("Giữ cá đặc biệt (${price ?: "?"}đ)")
                                                   } else if (price == null && priceRetryCount < 3) {
                                                       priceRetryCount++
                                                       Thread.sleep(140)
                                                       continue
                                                   } else {
                                                       val maxPrice = if (autoSellMode == 2) 50 else 100
-                                                      if (price != null && price <= maxPrice && noVar) {
+                                                      if (price != null && price <= maxPrice) {
                                                           soldCount++
                                                           storedLabel = "Bán ngay (${price}đ)"
                                                           addLog("💰 Bán ${price}đ (<= $maxPrice)")
                                                           updateStatus("💰 Bán ngay (${price}đ)...", Color.parseColor("#2E7D32"))
-                                                          tapPoint(sellItem.cx, sellItem.cy)
+                                                          tapPoint(sellX, sellY)
                                                           confirmSellCompleteOk()
                                                           stored = true
                                                           break
                                                       } else {
-                                                          addLog("Giữ cá ${price ?: "?"}đ (noVar=$noVar)")
+                                                          addLog("Giữ cá ${price ?: "?"}đ")
                                                       }
                                                   }
                                               }
@@ -3478,13 +3476,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v14.0 RaritySell"
+                      text = "FishBot v14.2 BeigeAll"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Chế độ mới 💰 BÁN: THƯỜNG -> nhận diện vòng tròn màu nâu nhạt bán sạch cá thường\n• Tự giữ cá vòng xanh lá/xanh dương/tím, cá đột biến, vương miện, khổng lồ\n• Mặc định tắt khóa sóng (🌊 SÓNG: TẮT) để bắt dấu ! nhạy ở mọi góc đứng."
+                      text = "• Chế độ 💰 BÁN: THƯỜNG -> Cứ vòng tròn màu nâu nhạt là bán tuốt\n• Không giữ lại vương miện, đóng băng hay đột biến nếu nền vòng là nâu nhạt\n• Chỉ giữ lại các loại cá vòng tròn hiếm (xanh lá, xanh dương, tím)."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 8, 0, 12)
@@ -3517,7 +3515,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v14.0"
+                      text = "▶ KHỞI ĐỘNG BOT v14.2"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -3602,8 +3600,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v14.0 RaritySell
+      - name: Upload APK v14.2 BeigeAll
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v14.0-RARITYSELL
+          name: PlayTogether-FishBot-v14.2-BEIGEALL
           path: app/build/outputs/apk/debug/app-debug.apk
