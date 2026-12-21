@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v13.7 SellFix (Accurate AutoSell + Crisp ! Detector)
+name: Build Play Together Fishing Bot v13.8 AntiWave (Strict 2p=true + Accurate AutoSell)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v13.7 SellFix
+      - name: Generate Android Project v13.8 AntiWave
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV137"
+          rootProject.name = "PlayTogetherBotV138"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 137
-                  versionName "13.7-SELLFIX"
+                  versionCode 138
+                  versionName "13.8-ANTIWAVE"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v13.7 SellFix</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v13.8 AntiWave</string>
           </resources>
           EOF
 
@@ -307,7 +307,6 @@ jobs:
                           val minC = min(r, min(g, b))
                           val chroma = maxC - minC
 
-                          // Chỉ đếm mảng trắng rộng để chặn bong bóng chat, KHÔNG xóa pixel trắng/đen mảnh của dấu !
                           val isBubbleBg = (minC > 200 && chroma < 22)
                           if (isBubbleBg) {
                               rowBubblePx++
@@ -759,9 +758,6 @@ jobs:
                   }
               }
 
-              /**
-               * Tách giá bán cá bằng Regex (chống lỗi dính ký tự icon tiền sao bên cạnh số giá)
-               */
               fun findFishPriceOnCard(items: List<OcrItem>, screenW: Int, screenH: Int): Int? {
                   for (it in items) {
                       if (it.cx < screenW * 0.62f || it.cy !in (screenH * 0.60f)..(screenH * 0.84f)) continue
@@ -1207,6 +1203,7 @@ jobs:
               private lateinit var previewImg: ImageView
               private lateinit var logBox: TextView
               private lateinit var toggleBtn: Button
+              private lateinit var antiWaveBtn: Button
               private lateinit var sellBtn: Button
               private lateinit var giantBtn: Button
               private lateinit var vibBtn: Button
@@ -1284,6 +1281,8 @@ jobs:
 
               @Volatile private var isRunning = false
               @Volatile private var isWaitingBite = false
+              // Bắt buộc 2p=true (chống sóng đánh vào ô đỏ)
+              @Volatile private var antiWaveStrict = true
               // 0 = TẮT, 1 = <=50 (cá tầm thường), 2 = <=100, 3 = TẤT CẢ
               @Volatile private var autoSellMode = 1
               @Volatile private var giantFightEnabled = true
@@ -1292,7 +1291,7 @@ jobs:
               @Volatile private var autoBait = false
               @Volatile private var ecoMode = false
               @Volatile private var alert85Enabled = false
-              @Volatile private var aiThresholdPct = 35
+              @Volatile private var aiThresholdPct = 45
               @Volatile private var lastPeakPct = 0
               private var roiSizeDp = 64
 
@@ -1435,6 +1434,7 @@ jobs:
                       if (::diagText.isInitialized) {
                           val tempInt = batteryTempC.toInt()
                           val sensorTag = buildString {
+                              if (antiWaveStrict) append("🌊")
                               if (autoSellMode > 0) append("💰")
                               if (giantFightEnabled) append("🦈")
                               if (ecoMode) append("🔋")
@@ -1508,7 +1508,7 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v13.7 SellFix sẵn sàng")
+                          addLog("v13.8 AntiWave sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1616,7 +1616,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v13.7 SellFix sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v13.8 AntiWave sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1855,7 +1855,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV137",
+                      "FishBotV138",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1909,9 +1909,6 @@ jobs:
                   }
               }
 
-              /**
-               * Kiểm tra nhanh xem giữa màn hình có hộp thoại nền trắng (như Thông tin sửa chữa) không
-               */
               private fun hasCenterWhiteDialogFast(): Boolean {
                   val crop = grabCrop(
                       (screenW * 0.34f).toInt(),
@@ -2073,17 +2070,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v137"
+                  val channelId = "fish_bot_v138"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v13.7 SellFix", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v13.8 AntiWave", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v13.7 SellFix")
-                      .setContentText("Đọc giá cá chính xác • Bắt ! chuẩn ngày đêm • Kéo Boss B6")
+                      .setContentTitle("FishBot v13.8 AntiWave")
+                      .setContentText("Khóa 2p=true chống sóng • Bán cá chuẩn • Kéo Boss B6")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(137, notif)
+                  startForeground(138, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -2127,6 +2124,7 @@ jobs:
                   p.putInt("panel_x", panelParams.x).putInt("panel_y", panelParams.y)
                   p.putInt("thresh", aiThresholdPct)
                   p.putInt("auto_sell_mode", autoSellMode)
+                  p.putBoolean("anti_wave_strict", antiWaveStrict)
                   p.apply()
               }
 
@@ -2152,9 +2150,10 @@ jobs:
 
               private fun setupOverlays() {
                   val lp = getSharedPreferences("fishbot_layout", Context.MODE_PRIVATE)
-                  aiThresholdPct = lp.getInt("thresh", 35).coerceIn(15, 90)
+                  aiThresholdPct = lp.getInt("thresh", 45).coerceIn(15, 90)
                   roiSizeDp = lp.getInt("roi_dp", 64).coerceIn(48, 150)
                   autoSellMode = lp.getInt("auto_sell_mode", 1).coerceIn(0, 3)
+                  antiWaveStrict = lp.getBoolean("anti_wave_strict", true)
 
                   panelView = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
@@ -2200,8 +2199,9 @@ jobs:
                               acquireWakeLockSafe()
                               initOrResizeDisplay(forceRecreate = false)
                               syncRoiRectFromView()
-                              addLog("Bắt đầu (Ng:$aiThresholdPct% ${sellModeLabel()})")
-                              persistStats("Đang câu (Ng:$aiThresholdPct% ${sellModeLabel()})")
+                              val wTag = if (antiWaveStrict) "2p=ON" else "2p=OFF"
+                              addLog("Bắt đầu (Ng:$aiThresholdPct% $wTag ${sellModeLabel()})")
+                              persistStats("Đang câu (Ng:$aiThresholdPct% $wTag)")
                               startBotLoop()
                           } else {
                               isWaitingBite = false
@@ -2307,6 +2307,14 @@ jobs:
                   roiRow.addView(roiSizeText)
                   roiRow.addView(btnRoiPlus)
 
+                  antiWaveBtn = compactBtn(if (antiWaveStrict) "🌊 SÓNG: BẬT" else "🌊 SÓNG: TẮT").apply {
+                      setOnClickListener {
+                          antiWaveStrict = !antiWaveStrict
+                          text = if (antiWaveStrict) "🌊 SÓNG: BẬT" else "🌊 SÓNG: TẮT"
+                          saveLayoutPrefs()
+                      }
+                  }
+
                   sellBtn = compactBtn(sellModeLabel()).apply {
                       setOnClickListener {
                           autoSellMode = (autoSellMode + 1) % 4
@@ -2391,6 +2399,7 @@ jobs:
                   scrollContent.addView(previewImg)
                   scrollContent.addView(threshRow)
                   scrollContent.addView(roiRow)
+                  scrollContent.addView(antiWaveBtn)
                   scrollContent.addView(sellBtn)
                   scrollContent.addView(logBtn)
                   scrollContent.addView(logBox)
@@ -2866,7 +2875,14 @@ jobs:
                                           val score = res.score
                                           if (score > lastPeakPct) lastPeakPct = score
 
-                                          if (score >= aiThresholdPct) {
+                                          // Chế độ AntiWave: BẮT BUỘC 2p=true (đủ thân + dấu chấm) mới tính là dấu !
+                                          val validCandidate = if (antiWaveStrict) {
+                                              res.hasTwoPart && score >= aiThresholdPct
+                                          } else {
+                                              score >= aiThresholdPct
+                                          }
+
+                                          if (validCandidate) {
                                               if (lastHitX == -1 || abs(res.centerX - lastHitX) <= 5) {
                                                   consecutiveHits++
                                               } else {
@@ -2878,8 +2894,13 @@ jobs:
                                               lastHitX = -1
                                           }
 
-                                          val instantHit = (res.hasTwoPart && score >= (aiThresholdPct + 16).coerceAtMost(74)) ||
-                                              score >= (aiThresholdPct + 24).coerceAtMost(82)
+                                          val instantHit = if (antiWaveStrict) {
+                                              res.hasTwoPart && score >= (aiThresholdPct + 12).coerceAtMost(74)
+                                          } else {
+                                              (res.hasTwoPart && score >= (aiThresholdPct + 16).coerceAtMost(74)) ||
+                                                  score >= (aiThresholdPct + 24).coerceAtMost(82)
+                                          }
+
                                           if (instantHit || consecutiveHits >= 2) {
                                               addLog("GIẬT ! $score% (2p=${res.hasTwoPart}, hit=$consecutiveHits)")
                                               updateStatus("THẤY ! ($score%) -> GIẬT NGAY!", Color.parseColor("#2E7D32"))
@@ -2888,7 +2909,8 @@ jobs:
                                           }
 
                                           val fishTag = if (filterLevel > 0 && lastFishGrade > 0) "B$lastFishGrade | " else ""
-                                          updateStatus("${fishTag}Rình ! $score% (M:$lastPeakPct%)")
+                                          val pTag = if (res.hasTwoPart) "2p" else "1p"
+                                          updateStatus("${fishTag}Rình ! $score%($pTag) M:$lastPeakPct%")
                                       }
                                       Thread.sleep(10L)
                                   }
@@ -2926,7 +2948,6 @@ jobs:
                                               }
                                           }
 
-                                          // Luôn ưu tiên quét step=1 sắc nét toàn bộ thẻ cá bên phải (đọc tên + biến thể + giá + nút)
                                           val sharpPass = (attempt % 3 != 0)
                                           val crop = if (sharpPass) {
                                               grabCrop(
@@ -2986,7 +3007,6 @@ jobs:
                                                   if (hasSpecial) {
                                                       addLog("Giữ cá đặc biệt (${price ?: "?"}đ)")
                                                   } else if (price == null && priceRetryCount < 3) {
-                                                      // Thẻ cá có thể còn đang trượt vào -> chờ 140ms đọc lại giá trước khi quyết định
                                                       priceRetryCount++
                                                       Thread.sleep(140)
                                                       continue
@@ -3359,13 +3379,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v13.7 SellFix"
+                      text = "FishBot v13.8 AntiWave"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Quét giá cá sắc nét (step=1 + tách số + chờ 3 nhịp) bán chuẩn cá <=50đ\n• Khôi phục lõi trắng/viền đen của dấu ! giúp bắt chuẩn cả ngày lẫn đêm\n• Tự giữ cá đột biến, vương miện, khổng lồ + cài đè giữ nguyên quyền."
+                      text = "• Chế độ chống sóng (🌊 SÓNG: BẬT): bắt buộc 2p=true mới giật\n• Sóng đánh vào ô đỏ (1p / 2p=false) không bao giờ giật nhầm\n• Giữ trọn bộ tự bán cá <=50đ, giữ cá đặc biệt & sửa cần độc lập."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 8, 0, 12)
@@ -3398,7 +3418,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v13.7"
+                      text = "▶ KHỞI ĐỘNG BOT v13.8"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -3483,8 +3503,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v13.7 SellFix
+      - name: Upload APK v13.8 AntiWave
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v13.7-SELLFIX
+          name: PlayTogether-FishBot-v13.8-ANTIWAVE
           path: app/build/outputs/apk/debug/app-debug.apk
