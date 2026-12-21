@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v13.4 Stats (Battery % + Real-Time Clock + Timer + Persistent Stats)
+name: Build Play Together Fishing Bot v13.5 BossFix (True B6 Rhythmic Pull + Anti-Drain AutoStop)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v13.4 Stats
+      - name: Generate Android Project v13.5 BossFix
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV134"
+          rootProject.name = "PlayTogetherBotV135"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 134
-                  versionName "13.4-STATS"
+                  versionCode 135
+                  versionName "13.5-BOSSFIX"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v13.4 Stats</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v13.5 BossFix</string>
           </resources>
           EOF
 
@@ -818,6 +818,18 @@ jobs:
                   }
               }
 
+              fun isMonsterFishBanner(items: List<OcrItem>, screenW: Int, screenH: Int): Boolean {
+                  return items.any {
+                      it.cy < screenH * 0.22f &&
+                      it.cx in (screenW * 0.18f)..(screenW * 0.82f) && (
+                          it.norm.contains("ca khong lo") ||
+                          it.norm.contains("khong lo") ||
+                          it.norm.contains("monster fish") ||
+                          it.norm.contains("monster")
+                      )
+                  }
+              }
+
               fun isBaitDialogOpen(items: List<OcrItem>): Boolean {
                   return items.any {
                       it.norm.contains("chon moi") ||
@@ -831,7 +843,11 @@ jobs:
                   return items.any {
                       it.norm.contains("an muon") ||
                       it.norm.contains("chay tron") ||
-                      it.norm.contains("dut day")
+                      it.norm.contains("dut day") ||
+                      it.norm.contains("day cau dut") ||
+                      it.norm.contains("dut mat roi") ||
+                      it.norm.contains("day cau bi dut") ||
+                      it.norm.contains("line broke")
                   }
               }
 
@@ -891,7 +907,7 @@ jobs:
                       }
                       val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", parts)))
 
-                      val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey")
+                      val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey.trim()}")
                       val conn = (url.openConnection() as HttpURLConnection).apply {
                           requestMethod = "POST"
                           connectTimeout = 10000
@@ -1178,7 +1194,7 @@ jobs:
 
               @Volatile private var isRunning = false
               @Volatile private var isWaitingBite = false
-              @Volatile private var giantFightEnabled = false
+              @Volatile private var giantFightEnabled = true
               @Volatile private var vibMode = false
               @Volatile private var filterLevel = 0
               @Volatile private var autoBait = false
@@ -1210,7 +1226,6 @@ jobs:
               private var screenH = 720
               private var densityDpi = 320
 
-              // Thống kê phiên câu lưu bền vững vào bộ nhớ máy
               @Volatile private var catchCount = 0
               @Volatile private var escapedCount = 0
               @Volatile private var giantFightCount = 0
@@ -1259,6 +1274,18 @@ jobs:
                   }
                   if (showLogBox && ::logBox.isInitialized) {
                       mainHandler.post { logBox.text = snapshot }
+                  }
+              }
+
+              private fun setKeepScreenOn(enable: Boolean) {
+                  mainHandler.post {
+                      if (!::panelView.isInitialized || !::panelParams.isInitialized) return@post
+                      if (enable) {
+                          panelParams.flags = panelParams.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                      } else {
+                          panelParams.flags = panelParams.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
+                      }
+                      try { windowManager.updateViewLayout(panelView, panelParams) } catch (_: Exception) {}
                   }
               }
 
@@ -1377,7 +1404,7 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v13.4 Stats sẵn sàng")
+                          addLog("v13.5 BossFix sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1485,7 +1512,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v13.4 Stats sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v13.5 BossFix sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1724,7 +1751,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV134",
+                      "FishBotV135",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1778,6 +1805,60 @@ jobs:
                   }
               }
 
+              /**
+               * Quét thanh máu đỏ ngang của Boss Bóng 6 (dự phòng khi thông báo Messenger che chữ "Cá khổng lồ")
+               */
+              private fun hasRedBossHealthBar(bmp: Bitmap): Boolean {
+                  val w = bmp.width
+                  val h = bmp.height
+                  if (w < 40 || h < 12) return false
+                  val px = IntArray(w * h)
+                  bmp.getPixels(px, 0, w, 0, 0, w, h)
+                  val minRun = (w * 0.22f).toInt().coerceAtLeast(18)
+                  var redRows = 0
+                  for (y in (h * 0.25f).toInt() until (h * 0.92f).toInt()) {
+                      val rowOff = y * w
+                      var curRun = 0
+                      var maxRun = 0
+                      for (x in 0 until w) {
+                          val p = px[rowOff + x]
+                          val r = (p shr 16) and 0xFF
+                          val g = (p shr 8) and 0xFF
+                          val b = p and 0xFF
+                          if (r > 185 && g < 95 && b < 110 && (r - g) > 90) {
+                              curRun++
+                              if (curRun > maxRun) maxRun = curRun
+                          } else {
+                              curRun = 0
+                          }
+                      }
+                      if (maxRun >= minRun) redRows++
+                  }
+                  return redRows >= 3
+              }
+
+              private fun isMonsterFishActiveFast(): Boolean {
+                  val crop = grabCrop(
+                      (screenW * 0.20f).toInt(),
+                      0,
+                      (screenW * 0.80f).toInt(),
+                      (screenH * 0.20f).toInt(),
+                      step = 2,
+                      waitMs = 95L
+                  ) ?: return false
+                  return try {
+                      val items = ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 700L)
+                          ?: emptyList()
+                      if (ocrHelper?.isMonsterFishBanner(items, screenW, screenH) == true) {
+                          true
+                      } else {
+                          hasRedBossHealthBar(crop.bmp)
+                      }
+                  } finally {
+                      crop.bmp.recycle()
+                  }
+              }
+
               private fun getPanelExcludeRect(): Rect {
                   val loc = IntArray(2)
                   panelView.getLocationOnScreen(loc)
@@ -1790,17 +1871,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v134"
+                  val channelId = "fish_bot_v135"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v13.4 Stats", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v13.5 BossFix", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v13.4 Stats")
-                      .setContentText("Đồng hồ thực • % Pin • Đếm giờ câu • Lưu thống kê xuyên đêm")
+                      .setContentTitle("FishBot v13.5 BossFix")
+                      .setContentText("Kéo B6 đúng thanh Boss • Tự dừng chống sập pin • Lưu thống kê")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(134, notif)
+                  startForeground(135, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -1921,6 +2002,7 @@ jobs:
                               if (sessionStartStr.isEmpty()) {
                                   sessionStartStr = sessionDateFmt.format(Date())
                               }
+                              setKeepScreenOn(true)
                               acquireWakeLockSafe()
                               initOrResizeDisplay(forceRecreate = false)
                               syncRoiRectFromView()
@@ -1932,6 +2014,7 @@ jobs:
                               vibDetector.arm(false)
                               addLog("Dừng câu thủ công")
                               persistStats("Người dùng bấm dừng")
+                              setKeepScreenOn(false)
                               releaseWakeLockSafe()
                           }
                       }
@@ -2053,7 +2136,7 @@ jobs:
                       }
                   }
 
-                  giantBtn = compactBtn("🦈 B6: TẮT").apply {
+                  giantBtn = compactBtn("🦈 B6: BẬT").apply {
                       setOnClickListener {
                           giantFightEnabled = !giantFightEnabled
                           text = if (giantFightEnabled) "🦈 B6: BẬT" else "🦈 B6: TẮT"
@@ -2127,7 +2210,7 @@ jobs:
                   panelParams = createOverlayParams(
                       dp(166), WindowManager.LayoutParams.WRAP_CONTENT,
                       lp.getInt("panel_x", dp(8)), lp.getInt("panel_y", dp(8)),
-                      keepScreenOn = true
+                      keepScreenOn = false
                   )
                   makeDraggable(panelView, panelParams)
                   windowManager.addView(panelView, panelParams)
@@ -2349,6 +2432,7 @@ jobs:
                       var lastHitX = -1
                       var failedCastCount = 0
                       var vlmAttempts = 0
+                      var consecutiveRecoveries = 0
                       var sensorsArmed = false
                       val roiWorkBuf = IntArray(64 * 64)
 
@@ -2356,7 +2440,17 @@ jobs:
                           try {
                               val now = SystemClock.elapsedRealtime()
 
-                              if (now - lastProgressMs > 75_000L && state != BotState.VLM_RECOVERY) {
+                              // Bảo vệ pin chống sập nguồn: pin <= 15% và không cắm sạc -> tự dừng & cho tắt màn hình
+                              if (!isCharging && batteryPct in 1..15) {
+                                  addLog("Tự dừng: Pin yếu ($batteryPct%)")
+                                  persistStats("Tự dừng bảo vệ pin ($batteryPct%)")
+                                  updateStatus("Pin $batteryPct% -> Tự dừng chống sập nguồn!", Color.RED)
+                                  vibrateShort()
+                                  isRunning = false
+                                  break
+                              }
+
+                              if (now - lastProgressMs > 75_000L && state != BotState.VLM_RECOVERY && state != BotState.GIANT_FIGHT) {
                                   addLog("Watchdog: quá 75s -> gỡ kẹt")
                                   persistStats("Watchdog: quá 75s không tiến triển")
                                   lastProgressMs = now
@@ -2377,7 +2471,7 @@ jobs:
                                   continue
                               }
 
-                              isWaitingBite = (state == BotState.WAITING_BITE || state == BotState.GIANT_FIGHT)
+                              isWaitingBite = (state == BotState.WAITING_BITE)
                               when (state) {
                                   BotState.BAITING -> {
                                       updateStatus("Tự gắn mồi câu...")
@@ -2536,7 +2630,7 @@ jobs:
                                               escapedCount++
                                               persistStats("Cá sổng/đứt dây")
                                           }
-                                          addLog(if (ocrEscaped) "Cá sổng" else "Menu hiện -> quăng lại")
+                                          addLog(if (ocrEscaped) "Cá sổng/đứt dây" else "Menu hiện -> quăng lại")
                                           failedCastCount = if (ocrMenuVisible) failedCastCount + 1 else 0
                                           updateStatus("Cần chưa thả -> Quăng lại ngay!")
                                           Thread.sleep(80)
@@ -2604,13 +2698,24 @@ jobs:
                                       var stored = false
                                       var escaped = false
                                       var menuReturned = false
+                                      var bossDetected = false
                                       var storedLabel = "Bảo quản"
                                       var attempt = 0
-                                      val maxCollectWait = if (giantFightEnabled) 2500L else 9000L
+                                      val maxCollectWait = 9000L
 
                                       while (isRunning && SystemClock.elapsedRealtime() - waitStart < maxCollectWait) {
                                           attempt++
                                           val elapsedCol = SystemClock.elapsedRealtime() - waitStart
+
+                                          // Kiểm tra thanh Boss "Cá khổng lồ / MONSTER FISH" (chỉ vào Kéo B6 khi thấy thật!)
+                                          if (giantFightEnabled && elapsedCol >= 650L && attempt % 2 == 1) {
+                                              if (isMonsterFishActiveFast()) {
+                                                  bossDetected = true
+                                                  addLog("Phát hiện Boss Cá khổng lồ!")
+                                                  break
+                                              }
+                                          }
+
                                           val sharpPass = (attempt % 2 == 1)
                                           val crop = if (sharpPass) {
                                               grabCrop(
@@ -2644,7 +2749,7 @@ jobs:
                                                   escapedCount++
                                                   addLog("Cá sổng/đứt dây")
                                                   persistStats("Cá sổng/đứt dây")
-                                                  updateStatus("Cá sổng -> Quăng lại ngay")
+                                                  updateStatus("Cá sổng/đứt dây -> Quăng lại ngay")
                                                   Thread.sleep(90)
                                                   break
                                               }
@@ -2673,21 +2778,19 @@ jobs:
                                       }
 
                                       if (stored) {
+                                          consecutiveRecoveries = 0
                                           lastProgressMs = SystemClock.elapsedRealtime()
                                           waitAfterCollect("Thu hoạch: '$storedLabel'")
                                           state = BotState.CASTING
-                                      } else if (!escaped && !menuReturned && giantFightEnabled) {
-                                          if (isTopRightMenuVisibleFast()) {
-                                              addLog("Menu đang hiện -> bỏ Kéo B6")
-                                              state = BotState.CASTING
-                                          } else {
-                                              state = BotState.GIANT_FIGHT
-                                          }
+                                      } else if (bossDetected) {
+                                          lastProgressMs = SystemClock.elapsedRealtime()
+                                          state = BotState.GIANT_FIGHT
                                       } else if (!escaped && !menuReturned && lastStoreValid) {
                                           if (!isTopRightMenuVisibleFast()) {
                                               addLog("Dự phòng bấm Bảo quản")
                                               updateStatus("Dự phòng bấm Bảo quản")
                                               tapPoint(lastStoreX, lastStoreY)
+                                              consecutiveRecoveries = 0
                                               waitAfterCollect("Dự phòng bấm Bảo quản")
                                           }
                                           state = BotState.CASTING
@@ -2698,23 +2801,24 @@ jobs:
 
                                   BotState.GIANT_FIGHT -> {
                                       giantFightCount++
-                                      addLog("Vào chế độ Kéo Co B6")
-                                      persistStats("Vào Kéo Co B6 (#$giantFightCount)")
-                                      updateStatus("🦈 CÁ KHỔNG LỒ B6 -> Kéo co!", Color.parseColor("#D84315"))
-                                      markDetector.reset()
+                                      addLog("Vào đấu Boss B6 (#$giantFightCount)")
+                                      persistStats("Đấu Boss B6 (#$giantFightCount)")
+                                      updateStatus("🦈 CÁ KHỔNG LỒ B6 -> Nhấp kéo đều!", Color.parseColor("#D84315"))
                                       ocrCollectItem = null
                                       ocrMenuVisible = false
                                       ocrEscaped = false
 
                                       val fightStart = SystemClock.elapsedRealtime()
-                                      var lastPullMs = fightStart
+                                      var lastPullMs = 0L
+                                      var nextPullDelay = Random.nextLong(340L, 480L)
                                       var lastFightOcrMs = 0L
                                       var lastMenuCheckMs = fightStart
-                                      var lastFightSeq = -1L
                                       var pullCount = 0
 
-                                      while (isRunning && SystemClock.elapsedRealtime() - fightStart < 60_000L) {
+                                      // Đấu Boss B6 tới tối đa 140s: nhấp GIẬT đều nhịp (không có dấu ! khi kéo Boss)
+                                      while (isRunning && SystemClock.elapsedRealtime() - fightStart < 140_000L) {
                                           val fNow = SystemClock.elapsedRealtime()
+                                          val fightElapsed = fNow - fightStart
 
                                           val colItem = ocrCollectItem
                                           if (colItem != null) {
@@ -2722,20 +2826,25 @@ jobs:
                                               addLog("Lên B6: '${colItem.raw}'")
                                               updateStatus("🦈 LÊN B6! Bấm '${colItem.raw}'", Color.parseColor("#2E7D32"))
                                               tapPoint(colItem.cx, colItem.cy)
+                                              consecutiveRecoveries = 0
                                               waitAfterCollect("Lên cá B6: '${colItem.raw}'")
                                               break
                                           }
-                                          if (ocrEscaped || ocrMenuVisible) {
-                                              if (ocrEscaped) {
-                                                  escapedCount++
-                                                  persistStats("Cá B6 thoát")
-                                              }
-                                              updateStatus(if (ocrEscaped) "🦈 Cá B6 thoát -> Quăng lại" else "🦈 Xong B6 -> Quăng lại")
+                                          if (ocrEscaped) {
+                                              escapedCount++
+                                              addLog("B6 đứt dây/thoát")
+                                              persistStats("Cá B6 đứt dây/thoát")
+                                              updateStatus("🦈 Cá B6 đứt dây -> Quăng lại")
+                                              Thread.sleep(120)
+                                              break
+                                          }
+                                          if (fightElapsed >= 2500L && ocrMenuVisible) {
+                                              addLog("B6 xong -> Menu hiện")
                                               Thread.sleep(100)
                                               break
                                           }
 
-                                          if (fNow - lastMenuCheckMs >= 1000L) {
+                                          if (fightElapsed >= 2500L && fNow - lastMenuCheckMs >= 1400L) {
                                               lastMenuCheckMs = fNow
                                               if (isTopRightMenuVisibleFast()) {
                                                   addLog("B6: Menu hiện -> thoát")
@@ -2743,26 +2852,19 @@ jobs:
                                               }
                                           }
 
-                                          if (fNow - lastFightOcrMs >= 680L) {
+                                          if (fNow - lastFightOcrMs >= 750L) {
                                               lastFightOcrMs = fNow
                                               triggerAsyncOcrCheck(alsoFindCollect = true)
                                           }
 
-                                          val curSeq = roiFrameSeq.get()
-                                          if (hasRoiFrame && curSeq != lastFightSeq) {
-                                              lastFightSeq = curSeq
-                                              synchronized(roiLock) {
-                                                  System.arraycopy(latestRoiGrid, 0, roiWorkBuf, 0, roiWorkBuf.size)
-                                              }
-                                              val res = markDetector.detect(roiWorkBuf)
-                                              if (res.score >= aiThresholdPct && fNow - lastPullMs >= 950L) {
-                                                  pullCount++
-                                                  lastPullMs = fNow
-                                                  tapDotCenter(reelDot)
-                                                  updateStatus("🦈 Kéo B6 #$pullCount (! ${res.score}%)", Color.parseColor("#D84315"))
-                                              }
+                                          if (fNow - lastPullMs >= nextPullDelay) {
+                                              pullCount++
+                                              lastPullMs = fNow
+                                              nextPullDelay = Random.nextLong(340L, 480L)
+                                              tapDotCenter(reelDot)
+                                              updateStatus("🦈 Kéo B6 #$pullCount (${fightElapsed / 1000}s)", Color.parseColor("#D84315"))
                                           }
-                                          Thread.sleep(12L)
+                                          Thread.sleep(20L)
                                       }
                                       lastProgressMs = SystemClock.elapsedRealtime()
                                       state = BotState.CASTING
@@ -2770,7 +2872,19 @@ jobs:
 
                                   BotState.VLM_RECOVERY -> {
                                       recoveryCount++
+                                      consecutiveRecoveries++
                                       vlmAttempts++
+
+                                      // Chống lặp vô hạn đốt pin (như lỗi 550 lần trước): quá 10 lần liên tiếp không câu được -> tự dừng!
+                                      if (consecutiveRecoveries >= 10) {
+                                          addLog("Tự dừng: kẹt 10 lần liên tiếp")
+                                          persistStats("Tự dừng: Gỡ kẹt 10 lần không được (đầy túi/mất mạng)")
+                                          updateStatus("Kẹt 10 lần -> Tự dừng bảo vệ máy!", Color.RED)
+                                          vibrateShort()
+                                          isRunning = false
+                                          break
+                                      }
+
                                       if (vlmAgent?.hasKey() == true && vlmAttempts <= 2) {
                                           updateStatus("Gọi Gemini AI gỡ kẹt ($vlmAttempts/2)...", Color.parseColor("#1565C0"))
                                           setOverlaysVisible(false)
@@ -2799,9 +2913,9 @@ jobs:
                                           }
                                       }
 
-                                      addLog("Tự gỡ kẹt: đóng popup")
-                                      persistStats("Tự gỡ kẹt (thử đóng popup)")
-                                      updateStatus("Tự gỡ kẹt -> thử đóng popup & câu tiếp...", Color.parseColor("#E65100"))
+                                      addLog("Tự gỡ kẹt ($consecutiveRecoveries/10)")
+                                      persistStats("Tự gỡ kẹt ($consecutiveRecoveries/10)")
+                                      updateStatus("Tự gỡ kẹt ($consecutiveRecoveries/10) -> đóng popup...", Color.parseColor("#E65100"))
                                       tapPoint(screenW * 0.861f, screenH * 0.072f)
                                       Thread.sleep(450)
                                       tapPoint(screenW * 0.50f, screenH * 0.12f)
@@ -2823,6 +2937,7 @@ jobs:
                       }
                       isWaitingBite = false
                       vibDetector.arm(false)
+                      setKeepScreenOn(false)
                       releaseWakeLockSafe()
                       if (!isRunning) {
                           mainHandler.post {
@@ -2844,6 +2959,7 @@ jobs:
                   persistStats("Dịch vụ dừng (onDestroy)")
                   isRunning = false
                   isWaitingBite = false
+                  setKeepScreenOn(false)
                   releaseWakeLockSafe()
                   if (::vibDetector.isInitialized) vibDetector.stop()
                   mainHandler.removeCallbacks(monitorRunnable)
@@ -2963,7 +3079,7 @@ jobs:
                   statsText.text = buildString {
                       append("📊 THỐNG KÊ PHIÊN GẦN NHẤT\n")
                       append("• Bắt đầu: $start | Thời gian câu: ${formatDurationVi(dur)}\n")
-                      append("• Đã câu: $catches con | Sổng/Đứt: $escaped | Kéo B6: $giants\n")
+                      append("• Đã câu: $catches con | Sổng/Đứt: $escaped | Boss B6: $giants\n")
                       append("• Sửa cần: $repairs | Gỡ kẹt: $recs | Pin cuối: $lastBat% (${lastTemp}°C)\n")
                       append("• Cuối cùng [$lastTime]: $lastEvent")
                   }
@@ -2980,13 +3096,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v13.4 Stats"
+                      text = "FishBot v13.5 BossFix"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Đồng hồ thực + Đếm giờ câu + % Pin ngay trên bảng nổi\n• Tự động lưu thống kê phiên câu (sáng dậy mở app xem ngay không bị trôi)\n• Giữ nguyên lõi bắt !, diệt bong bóng chat & khóa ký cài đè của v13.3."
+                      text = "• Quét đúng thanh Cá khổng lồ / MONSTER FISH -> nhấp kéo đều nhịp (tới 140s)\n• Tự dừng & tắt giữ sáng màn hình nếu kẹt 10 lần hoặc pin <= 15%\n• Bắt đủ câu đứt dây + cài đè giữ nguyên quyền & tọa độ chấm."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 8, 0, 12)
@@ -3019,7 +3135,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v13.4"
+                      text = "▶ KHỞI ĐỘNG BOT v13.5"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -3048,7 +3164,7 @@ jobs:
                   }
 
                   val apiInput = EditText(this).apply {
-                      hint = "Gemini API Key (tùy chọn cho treo đêm)"
+                      hint = "Gemini API Key (AQ... hoặc AIza...)"
                       setText(prefs.getString("gemini_api_key", ""))
                       textSize = 13f
                   }
@@ -3104,8 +3220,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v13.4 Stats
+      - name: Upload APK v13.5 BossFix
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v13.4-STATS
+          name: PlayTogether-FishBot-v13.5-BOSSFIX
           path: app/build/outputs/apk/debug/app-debug.apk
