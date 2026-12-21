@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v13.8 AntiWave (Strict 2p=true + Accurate AutoSell)
+name: Build Play Together Fishing Bot v13.9 FreshFrame (Fix Stale Cache Cast Bug)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v13.8 AntiWave
+      - name: Generate Android Project v13.9 FreshFrame
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV138"
+          rootProject.name = "PlayTogetherBotV139"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 138
-                  versionName "13.8-ANTIWAVE"
+                  versionCode 139
+                  versionName "13.9-FRESHFRAME"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v13.8 AntiWave</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v13.9 FreshFrame</string>
           </resources>
           EOF
 
@@ -1281,9 +1281,7 @@ jobs:
 
               @Volatile private var isRunning = false
               @Volatile private var isWaitingBite = false
-              // Bắt buộc 2p=true (chống sóng đánh vào ô đỏ)
               @Volatile private var antiWaveStrict = true
-              // 0 = TẮT, 1 = <=50 (cá tầm thường), 2 = <=100, 3 = TẤT CẢ
               @Volatile private var autoSellMode = 1
               @Volatile private var giantFightEnabled = true
               @Volatile private var vibMode = false
@@ -1508,7 +1506,7 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v13.8 AntiWave sẵn sàng")
+                          addLog("v13.9 FreshFrame sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1616,7 +1614,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v13.8 AntiWave sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v13.9 FreshFrame sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1855,7 +1853,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV138",
+                      "FishBotV139",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1870,7 +1868,8 @@ jobs:
                   x1: Int,
                   y1: Int,
                   step: Int = 2,
-                  waitMs: Long = 110L
+                  waitMs: Long = 110L,
+                  minCacheMs: Long = 0L
               ): CropResult? {
                   val sx0 = x0.coerceIn(0, screenW - 2)
                   val sy0 = y0.coerceIn(0, screenH - 2)
@@ -1894,12 +1893,23 @@ jobs:
                       return CropResult(liveBmp!!, sx0, sy0, st)
                   }
                   pendingCropJobs.remove(job)
+                  if (minCacheMs > 0L && lastHalfCacheMs < minCacheMs) {
+                      return null
+                  }
                   return extractCropFromHalfCache(sx0, sy0, sx1, sy1, st)
               }
 
-              private fun isTopRightMenuVisibleFast(): Boolean {
-                  val crop = grabCrop((screenW * 0.52f).toInt(), 0, screenW, (screenH * 0.42f).toInt(), step = 2, waitMs = 95L)
-                      ?: return false
+              private fun isTopRightMenuVisibleFast(minFreshMs: Long = 0L): Boolean {
+                  val wait = if (minFreshMs > 0L) 350L else 120L
+                  val crop = grabCrop(
+                      (screenW * 0.52f).toInt(),
+                      0,
+                      screenW,
+                      (screenH * 0.42f).toInt(),
+                      step = 2,
+                      waitMs = wait,
+                      minCacheMs = minFreshMs
+                  ) ?: return false
                   return try {
                       val items = ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 700L)
                           ?: emptyList()
@@ -2070,17 +2080,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v138"
+                  val channelId = "fish_bot_v139"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v13.8 AntiWave", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v13.9 FreshFrame", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v13.8 AntiWave")
-                      .setContentText("Khóa 2p=true chống sóng • Bán cá chuẩn • Kéo Boss B6")
+                      .setContentTitle("FishBot v13.9 FreshFrame")
+                      .setContentText("Chặn ảnh cũ khi FPS thấp • Khóa 2p=true • Bán cá chuẩn")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(138, notif)
+                  startForeground(139, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -2565,7 +2575,7 @@ jobs:
                   ocrExecutor.execute {
                       try {
                           Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-                          val crop = grabCrop(0, 0, screenW, screenH, step = 2, waitMs = 110L) ?: return@execute
+                          val crop = grabCrop(0, 0, screenW, screenH, step = 2, waitMs = 150L) ?: return@execute
                           val items = try {
                               ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 1000L) ?: emptyList()
                           } finally {
@@ -2693,7 +2703,7 @@ jobs:
                                       tapPoint(screenW * 0.46f, screenH * 0.30f)
                                       Thread.sleep(300)
 
-                                      val crop = grabCrop((screenW * 0.50f).toInt(), (screenH * 0.62f).toInt(), screenW, screenH, step = 2, waitMs = 110L)
+                                      val crop = grabCrop((screenW * 0.50f).toInt(), (screenH * 0.62f).toInt(), screenW, screenH, step = 2, waitMs = 150L)
                                       if (crop != null) {
                                           val items = try {
                                               ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 1000L) ?: emptyList()
@@ -2710,7 +2720,7 @@ jobs:
                                       tapPoint(screenW * 0.861f, screenH * 0.072f)
                                       Thread.sleep(280)
 
-                                      val closeCrop = grabCrop(0, 0, screenW, (screenH * 0.45f).toInt(), step = 2, waitMs = 110L)
+                                      val closeCrop = grabCrop(0, 0, screenW, (screenH * 0.45f).toInt(), step = 2, waitMs = 150L)
                                       if (closeCrop != null) {
                                           val itemsClose = try {
                                               ocrHelper?.scanCrop(closeCrop.bmp, closeCrop.offsetX, closeCrop.offsetY, closeCrop.step, getPanelExcludeRect(), 900L) ?: emptyList()
@@ -2735,6 +2745,7 @@ jobs:
                                       }
 
                                       updateStatus("Quăng cần... (Cá: $catchCount)")
+                                      val castTapMs = SystemClock.elapsedRealtime()
                                       tapDotCenter(castDot)
                                       Thread.sleep(1150)
 
@@ -2744,9 +2755,18 @@ jobs:
                                           continue
                                       }
 
-                                      val menuStillUp = isTopRightMenuVisibleFast()
+                                      // Chỉ kiểm tra menu trên khung hình MỚI sau khi bấm CÂU (chặn đọc ảnh cũ khi FPS thấp)
+                                      val menuStillUp = isTopRightMenuVisibleFast(minFreshMs = castTapMs + 350L)
                                       if (menuStillUp) {
-                                          val checkCrop = grabCrop(0, (screenH * 0.38f).toInt(), screenW, screenH, step = 2, waitMs = 110L)
+                                          val checkCrop = grabCrop(
+                                              0,
+                                              (screenH * 0.38f).toInt(),
+                                              screenW,
+                                              screenH,
+                                              step = 2,
+                                              waitMs = 200L,
+                                              minCacheMs = castTapMs + 350L
+                                          )
                                           if (checkCrop != null) {
                                               val items = try {
                                                   ocrHelper?.scanCrop(checkCrop.bmp, checkCrop.offsetX, checkCrop.offsetY, checkCrop.step, getPanelExcludeRect(), 1000L) ?: emptyList()
@@ -2875,7 +2895,6 @@ jobs:
                                           val score = res.score
                                           if (score > lastPeakPct) lastPeakPct = score
 
-                                          // Chế độ AntiWave: BẮT BUỘC 2p=true (đủ thân + dấu chấm) mới tính là dấu !
                                           val validCandidate = if (antiWaveStrict) {
                                               res.hasTwoPart && score >= aiThresholdPct
                                           } else {
@@ -2956,7 +2975,7 @@ jobs:
                                                   (screenW * 0.99f).toInt(),
                                                   (screenH * 0.98f).toInt(),
                                                   step = 1,
-                                                  waitMs = 110L
+                                                  waitMs = 150L
                                               )
                                           } else {
                                               grabCrop(
@@ -2965,7 +2984,7 @@ jobs:
                                                   (screenW * 0.99f).toInt(),
                                                   screenH,
                                                   step = 2,
-                                                  waitMs = 95L
+                                                  waitMs = 120L
                                               )
                                           }
 
@@ -3043,7 +3062,7 @@ jobs:
                                               updateStatus("Chờ cá lên / thẻ (${elapsedCol / 1000}s)...")
                                           }
 
-                                          if (elapsedCol >= 2000L && attempt % 3 == 0 && isTopRightMenuVisibleFast()) {
+                                          if (elapsedCol >= 2000L && attempt % 3 == 0 && isTopRightMenuVisibleFast(minFreshMs = waitStart + 1000L)) {
                                               menuReturned = true
                                               addLog("Menu đã hiện -> quăng lại")
                                               break
@@ -3060,7 +3079,7 @@ jobs:
                                           lastProgressMs = SystemClock.elapsedRealtime()
                                           state = BotState.GIANT_FIGHT
                                       } else if (!escaped && !menuReturned && lastStoreValid) {
-                                          if (!isTopRightMenuVisibleFast()) {
+                                          if (!isTopRightMenuVisibleFast(minFreshMs = waitStart + 1000L)) {
                                               addLog("Dự phòng bấm Bảo quản")
                                               updateStatus("Dự phòng bấm Bảo quản")
                                               tapPoint(lastStoreX, lastStoreY)
@@ -3119,7 +3138,7 @@ jobs:
 
                                           if (fightElapsed >= 2500L && fNow - lastMenuCheckMs >= 1400L) {
                                               lastMenuCheckMs = fNow
-                                              if (isTopRightMenuVisibleFast()) {
+                                              if (isTopRightMenuVisibleFast(minFreshMs = fightStart + 1000L)) {
                                                   addLog("B6: Menu hiện -> thoát")
                                                   break
                                               }
@@ -3170,7 +3189,7 @@ jobs:
                                           updateStatus("Gọi Gemini AI gỡ kẹt ($vlmAttempts/2)...", Color.parseColor("#1565C0"))
                                           setOverlaysVisible(false)
                                           Thread.sleep(100)
-                                          val crop = grabCrop(0, 0, screenW, screenH, step = 2, waitMs = 150L)
+                                          val crop = grabCrop(0, 0, screenW, screenH, step = 2, waitMs = 200L)
                                           setOverlaysVisible(true)
 
                                           if (crop != null) {
@@ -3379,13 +3398,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v13.8 AntiWave"
+                      text = "FishBot v13.9 FreshFrame"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Chế độ chống sóng (🌊 SÓNG: BẬT): bắt buộc 2p=true mới giật\n• Sóng đánh vào ô đỏ (1p / 2p=false) không bao giờ giật nhầm\n• Giữ trọn bộ tự bán cá <=50đ, giữ cá đặc biệt & sửa cần độc lập."
+                      text = "• Vá dứt điểm lỗi kẹt 'Chưa thả được (1/5)' khi FPS=0-1 ngoài biển đêm\n• Chặn đọc ảnh cũ trước khi bấm CÂU -> vào thẳng Rình ! ngay lập tức\n• Giữ trọn bộ khóa chống sóng 2p=true, tự bán cá <=50đ & sửa cần."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 8, 0, 12)
@@ -3418,7 +3437,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v13.8"
+                      text = "▶ KHỞI ĐỘNG BOT v13.9"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -3503,8 +3522,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v13.8 AntiWave
+      - name: Upload APK v13.9 FreshFrame
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v13.8-ANTIWAVE
+          name: PlayTogether-FishBot-v13.9-FRESHFRAME
           path: app/build/outputs/apk/debug/app-debug.apk
