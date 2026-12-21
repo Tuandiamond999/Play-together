@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v13.3 BubbleFix (Anti-Bubble RowCount + No-Jump B6 Guard)
+name: Build Play Together Fishing Bot v13.4 Stats (Battery % + Real-Time Clock + Timer + Persistent Stats)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v13.3 BubbleFix
+      - name: Generate Android Project v13.4 Stats
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV133"
+          rootProject.name = "PlayTogetherBotV134"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 133
-                  versionName "13.3-BUBBLEFIX"
+                  versionCode 134
+                  versionName "13.4-STATS"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v13.3 BubbleFix</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v13.4 Stats</string>
           </resources>
           EOF
 
@@ -238,12 +238,6 @@ jobs:
               val centerX: Int
           )
 
-          /**
-           * Lõi nhận diện dấu ! v13.3 BubbleFix:
-           * - Diệt 100% bong bóng chat (kể cả ban đêm & có chữ đen cắt ngang):
-           *   đếm tổng pixel sáng-trung tính (minC > 195 && chroma < 24) theo hàng.
-           * - Giữ nguyên độ nhạy bắt dấu ! nhỏ của v13.2.
-           */
           class TwoPartMarkDetector {
               val gSize = 64
               private val area = gSize * gSize
@@ -313,7 +307,6 @@ jobs:
                           val minC = min(r, min(g, b))
                           val chroma = maxC - minC
 
-                          // Nhận diện nền bong bóng chat (trắng/xám sáng, kể cả ban đêm & bị chữ đen cắt ngang)
                           val isBubbleBg = (minC > 195 && chroma < 24)
                           if (isBubbleBg) {
                               rowBubblePx++
@@ -338,7 +331,6 @@ jobs:
                       if (rowBubblePx >= 20) chatBubbleRows++
                   }
 
-                  // Hễ có bong bóng chat lọt vào ô đỏ (>= 5 hàng rộng >= 20px hoặc >= 18% diện tích ô) -> hủy về 0% ngay!
                   if (chatBubbleRows >= 5 || totalBubblePx >= (area * 18) / 100) return zero
 
                   if (totalFg > (area * 58) / 100) {
@@ -1103,6 +1095,7 @@ jobs:
               private lateinit var windowManager: WindowManager
               private lateinit var panelView: LinearLayout
               private lateinit var panelParams: WindowManager.LayoutParams
+              private lateinit var clockText: TextView
               private lateinit var statusText: TextView
               private lateinit var diagText: TextView
               private lateinit var threshText: TextView
@@ -1165,6 +1158,8 @@ jobs:
               private val logLock = Any()
               private val logLines = ArrayDeque<String>(16)
               private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+              private val shortClockFmt = SimpleDateFormat("HH:mm", Locale.US)
+              private val sessionDateFmt = SimpleDateFormat("HH:mm dd/MM", Locale.US)
               @Volatile private var showLogBox = false
 
               @Volatile private var lastStoreValid = false
@@ -1214,8 +1209,45 @@ jobs:
               private var screenW = 1280
               private var screenH = 720
               private var densityDpi = 320
+
+              // Thống kê phiên câu lưu bền vững vào bộ nhớ máy
               @Volatile private var catchCount = 0
+              @Volatile private var escapedCount = 0
+              @Volatile private var giantFightCount = 0
+              @Volatile private var repairCount = 0
+              @Volatile private var recoveryCount = 0
+              @Volatile private var fishedSeconds = 0L
+              @Volatile private var sessionStartStr = ""
+              @Volatile private var lastEventMsg = "Khởi động"
+              private var statsTickCounter = 0
               private var bitesSinceBait = 5
+
+              private fun formatTimer(sec: Long): String {
+                  val h = sec / 3600
+                  val m = (sec % 3600) / 60
+                  val s = sec % 60
+                  return String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+              }
+
+              private fun persistStats(eventNote: String? = null) {
+                  if (eventNote != null) lastEventMsg = eventNote
+                  if (sessionStartStr.isEmpty()) sessionStartStr = sessionDateFmt.format(Date())
+                  try {
+                      getSharedPreferences("fishbot_stats", Context.MODE_PRIVATE).edit()
+                          .putString("session_start", sessionStartStr)
+                          .putLong("duration_sec", fishedSeconds)
+                          .putInt("catches", catchCount)
+                          .putInt("escaped", escapedCount)
+                          .putInt("giants", giantFightCount)
+                          .putInt("repairs", repairCount)
+                          .putInt("recoveries", recoveryCount)
+                          .putString("last_time", timeFmt.format(Date()))
+                          .putString("last_event", lastEventMsg)
+                          .putInt("last_bat", batteryPct)
+                          .putInt("last_temp", batteryTempC.toInt())
+                          .apply()
+                  } catch (_: Exception) {}
+              }
 
               private fun addLog(msg: String) {
                   val line = "[${timeFmt.format(Date())}] $msg"
@@ -1234,6 +1266,15 @@ jobs:
                   override fun run() {
                       currentFps = frameCounter.getAndSet(0)
                       readBatteryStats()
+
+                      if (isRunning) {
+                          fishedSeconds++
+                          statsTickCounter++
+                          if (statsTickCounter >= 30) {
+                              statsTickCounter = 0
+                              persistStats()
+                          }
+                      }
 
                       if (prevChargingState != null && prevChargingState != isCharging) {
                           markDetector.reset()
@@ -1257,9 +1298,14 @@ jobs:
                           try { windowManager.updateViewLayout(panelView, panelParams) } catch (_: Exception) {}
                       }
 
+                      if (::clockText.isInitialized) {
+                          val nowClock = shortClockFmt.format(Date())
+                          val chgBolt = if (isCharging) "⚡" else ""
+                          clockText.text = "🕒$nowClock | ⏱${formatTimer(fishedSeconds)} | ${batteryPct}%$chgBolt"
+                      }
+
                       if (::diagText.isInitialized) {
                           val tempInt = batteryTempC.toInt()
-                          val chgTag = if (isCharging) "⚡" else ""
                           val sensorTag = buildString {
                               if (giantFightEnabled) append("🦈")
                               if (ecoMode) append("🔋")
@@ -1270,7 +1316,7 @@ jobs:
                           val stateTag = if (!projectionAlive) {
                               "MẤT CHỤP!"
                           } else {
-                              "Cá:$catchCount | ${tempInt}°C$chgTag | FPS:$currentFps $sensorTag$accWarn"
+                              "Cá:$catchCount | ${tempInt}°C | FPS:$currentFps $sensorTag$accWarn"
                           }
                           val warnTemp = if (isCharging) 45 else 42
                           val warnColor = if (!projectionAlive || AutoTapService.instance == null || tempInt >= warnTemp)
@@ -1301,6 +1347,7 @@ jobs:
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
                   startForegroundNotification()
                   vibDetector = VibrationBiteDetector(this)
+                  readBatteryStats()
                   val resultCode = intent?.getIntExtra("RESULT_CODE", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
                   val data = intent?.getParcelableExtra<Intent>("DATA")
 
@@ -1317,6 +1364,7 @@ jobs:
                           override fun onStop() {
                               projectionAlive = false
                               addLog("Hệ thống ngắt MediaProjection!")
+                              persistStats("Hệ thống ngắt chụp màn hình")
                               updateStatus("LỖI: Hệ thống ngắt chụp màn hình!", Color.RED)
                           }
                       }, captureHandler)
@@ -1329,7 +1377,7 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v13.3 BubbleFix sẵn sàng")
+                          addLog("v13.4 Stats sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1403,6 +1451,7 @@ jobs:
                   ecoBtn.text = if (ecoMode) "🔋 PIN: BẬT" else "🔋 PIN: TẮT"
                   previewImg.visibility = if (ecoMode) View.GONE else View.VISIBLE
                   panelView.setBackgroundColor(if (ecoMode) Color.parseColor("#CC121212") else Color.parseColor("#F2FFFFFF"))
+                  clockText.setTextColor(if (ecoMode) Color.parseColor("#A5D6A7") else Color.parseColor("#2E7D32"))
                   statusText.setTextColor(if (ecoMode) Color.WHITE else Color.BLACK)
                   threshText.setTextColor(if (ecoMode) Color.WHITE else Color.BLACK)
                   roiSizeText.setTextColor(if (ecoMode) Color.LTGRAY else Color.DKGRAY)
@@ -1436,7 +1485,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v13.3 BubbleFix sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v13.4 Stats sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1675,7 +1724,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV133",
+                      "FishBotV134",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1741,17 +1790,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v133"
+                  val channelId = "fish_bot_v134"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v13.3 BubbleFix", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v13.4 Stats", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v13.3 BubbleFix")
-                      .setContentText("Diệt 100% bong bóng chat • Chặn nhảy B6 • Treo đêm ổn định")
+                      .setContentTitle("FishBot v13.4 Stats")
+                      .setContentText("Đồng hồ thực • % Pin • Đếm giờ câu • Lưu thống kê xuyên đêm")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(133, notif)
+                  startForeground(134, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -1838,6 +1887,13 @@ jobs:
                       setPadding(dp(5), dp(4), dp(5), dp(4))
                   }
 
+                  clockText = TextView(this).apply {
+                      text = "🕒${shortClockFmt.format(Date())} | ⏱00:00:00 | ${batteryPct}%"
+                      setTextColor(Color.parseColor("#2E7D32"))
+                      textSize = 8.5f
+                      maxLines = 1
+                  }
+
                   statusText = TextView(this).apply {
                       text = "Đang khởi tạo..."
                       setTextColor(Color.BLACK)
@@ -1846,7 +1902,7 @@ jobs:
                   }
 
                   diagText = TextView(this).apply {
-                      text = "Cá:0 | 35°C | FPS:0"
+                      text = "Cá:0 | ${batteryTempC.toInt()}°C | FPS:0"
                       setTextColor(Color.parseColor("#1565C0"))
                       textSize = 9f
                       maxLines = 2
@@ -1862,15 +1918,20 @@ jobs:
                           text = if (isRunning) "⏹ DỪNG" else "▶ BẮT ĐẦU"
                           setMarkersTouchable(!isRunning)
                           if (isRunning) {
+                              if (sessionStartStr.isEmpty()) {
+                                  sessionStartStr = sessionDateFmt.format(Date())
+                              }
                               acquireWakeLockSafe()
                               initOrResizeDisplay(forceRecreate = false)
                               syncRoiRectFromView()
                               addLog("Bắt đầu câu (Ng:$aiThresholdPct% Ô:$roiSizeDp)")
+                              persistStats("Đang câu (Ng:$aiThresholdPct% Ô:$roiSizeDp)")
                               startBotLoop()
                           } else {
                               isWaitingBite = false
                               vibDetector.arm(false)
-                              addLog("Dừng câu")
+                              addLog("Dừng câu thủ công")
+                              persistStats("Người dùng bấm dừng")
                               releaseWakeLockSafe()
                           }
                       }
@@ -2027,9 +2088,13 @@ jobs:
                   }
 
                   val closeBtn = compactBtn("✕ THOÁT").apply {
-                      setOnClickListener { stopSelf() }
+                      setOnClickListener {
+                          persistStats("Đóng bảng điều khiển")
+                          stopSelf()
+                      }
                   }
 
+                  panelView.addView(clockText)
                   panelView.addView(statusText)
                   panelView.addView(diagText)
                   panelView.addView(toggleBtn)
@@ -2053,14 +2118,14 @@ jobs:
                   val scrollView = ScrollView(this).apply {
                       layoutParams = LinearLayout.LayoutParams(
                           LinearLayout.LayoutParams.MATCH_PARENT,
-                          dp(200)
+                          dp(190)
                       )
                       addView(scrollContent)
                   }
                   panelView.addView(scrollView)
 
                   panelParams = createOverlayParams(
-                      dp(156), WindowManager.LayoutParams.WRAP_CONTENT,
+                      dp(166), WindowManager.LayoutParams.WRAP_CONTENT,
                       lp.getInt("panel_x", dp(8)), lp.getInt("panel_y", dp(8)),
                       keepScreenOn = true
                   )
@@ -2186,6 +2251,7 @@ jobs:
                   val svc = AutoTapService.instance
                   if (svc == null) {
                       updateStatus("LỖI: MẤT HT TIẾP CẬN!", Color.RED)
+                      persistStats("Mất quyền Hỗ trợ tiếp cận")
                       return
                   }
                   svc.tapHumanized(x, y, chargingMode = isCharging)
@@ -2252,8 +2318,9 @@ jobs:
                   }
               }
 
-              private fun waitAfterCollect() {
+              private fun waitAfterCollect(note: String = "Thu hoạch thành công") {
                   catchCount++
+                  persistStats(note)
                   Thread.sleep(200)
                   val deadline = SystemClock.elapsedRealtime() + 340L
                   while (isRunning && SystemClock.elapsedRealtime() < deadline) {
@@ -2291,6 +2358,7 @@ jobs:
 
                               if (now - lastProgressMs > 75_000L && state != BotState.VLM_RECOVERY) {
                                   addLog("Watchdog: quá 75s -> gỡ kẹt")
+                                  persistStats("Watchdog: quá 75s không tiến triển")
                                   lastProgressMs = now
                                   state = BotState.VLM_RECOVERY
                                   continue
@@ -2300,6 +2368,7 @@ jobs:
                               val resumeTemp = if (isCharging) 42.5f else 40.0f
                               if (batteryTempC >= softPauseTemp && state == BotState.CASTING) {
                                   addLog("Nghỉ hạ nhiệt ${batteryTempC.toInt()}°C")
+                                  persistStats("Nghỉ hạ nhiệt (${batteryTempC.toInt()}°C)")
                                   while (isRunning && batteryTempC > resumeTemp) {
                                       updateStatus("Pin ${batteryTempC.toInt()}°C -> Chờ hạ nhiệt...", Color.parseColor("#E65100"))
                                       Thread.sleep(5000)
@@ -2387,7 +2456,9 @@ jobs:
                                                   continue
                                               }
                                               if (repairItem != null) {
+                                                  repairCount++
                                                   addLog("Sửa cần: '${repairItem.raw}'")
+                                                  persistStats("Tự sửa cần ('${repairItem.raw}')")
                                                   updateStatus("OCR tự sửa '${repairItem.raw}'")
                                                   tapPoint(repairItem.cx, repairItem.cy)
                                                   Thread.sleep(480)
@@ -2399,6 +2470,7 @@ jobs:
                                           addLog("Chưa thả được ($failedCastCount/5)")
                                           updateStatus("Chưa thả được cần ($failedCastCount/5)")
                                           if (failedCastCount >= 5) {
+                                              persistStats("Không thả được cần 5 lần (đầy túi/popup)")
                                               state = BotState.VLM_RECOVERY
                                               continue
                                           }
@@ -2460,6 +2532,10 @@ jobs:
                                       }
 
                                       if (elapsed > 1400L && (ocrEscaped || ocrMenuVisible)) {
+                                          if (ocrEscaped) {
+                                              escapedCount++
+                                              persistStats("Cá sổng/đứt dây")
+                                          }
                                           addLog(if (ocrEscaped) "Cá sổng" else "Menu hiện -> quăng lại")
                                           failedCastCount = if (ocrMenuVisible) failedCastCount + 1 else 0
                                           updateStatus("Cần chưa thả -> Quăng lại ngay!")
@@ -2528,6 +2604,7 @@ jobs:
                                       var stored = false
                                       var escaped = false
                                       var menuReturned = false
+                                      var storedLabel = "Bảo quản"
                                       var attempt = 0
                                       val maxCollectWait = if (giantFightEnabled) 2500L else 9000L
 
@@ -2564,7 +2641,9 @@ jobs:
                                               val collectItem = ocrHelper?.findCollectOrRewardButton(items, screenH)
                                               if (ocrHelper?.isFishEscapedText(items) == true) {
                                                   escaped = true
+                                                  escapedCount++
                                                   addLog("Cá sổng/đứt dây")
+                                                  persistStats("Cá sổng/đứt dây")
                                                   updateStatus("Cá sổng -> Quăng lại ngay")
                                                   Thread.sleep(90)
                                                   break
@@ -2575,6 +2654,7 @@ jobs:
                                                       lastStoreY = collectItem.cy
                                                       lastStoreValid = true
                                                   }
+                                                  storedLabel = collectItem.raw
                                                   addLog("Thu hoạch: '${collectItem.raw}'")
                                                   updateStatus("Bấm '${collectItem.raw}'")
                                                   tapPoint(collectItem.cx, collectItem.cy)
@@ -2594,10 +2674,9 @@ jobs:
 
                                       if (stored) {
                                           lastProgressMs = SystemClock.elapsedRealtime()
-                                          waitAfterCollect()
+                                          waitAfterCollect("Thu hoạch: '$storedLabel'")
                                           state = BotState.CASTING
                                       } else if (!escaped && !menuReturned && giantFightEnabled) {
-                                          // Chốt chặn cứng trước khi vào Kéo Co B6: nếu menu góc trên phải đang hiện -> TUYỆT ĐỐI KHÔNG VÀO (chống nhảy liên tục)
                                           if (isTopRightMenuVisibleFast()) {
                                               addLog("Menu đang hiện -> bỏ Kéo B6")
                                               state = BotState.CASTING
@@ -2609,7 +2688,7 @@ jobs:
                                               addLog("Dự phòng bấm Bảo quản")
                                               updateStatus("Dự phòng bấm Bảo quản")
                                               tapPoint(lastStoreX, lastStoreY)
-                                              waitAfterCollect()
+                                              waitAfterCollect("Dự phòng bấm Bảo quản")
                                           }
                                           state = BotState.CASTING
                                       } else {
@@ -2618,7 +2697,9 @@ jobs:
                                   }
 
                                   BotState.GIANT_FIGHT -> {
+                                      giantFightCount++
                                       addLog("Vào chế độ Kéo Co B6")
+                                      persistStats("Vào Kéo Co B6 (#$giantFightCount)")
                                       updateStatus("🦈 CÁ KHỔNG LỒ B6 -> Kéo co!", Color.parseColor("#D84315"))
                                       markDetector.reset()
                                       ocrCollectItem = null
@@ -2641,16 +2722,19 @@ jobs:
                                               addLog("Lên B6: '${colItem.raw}'")
                                               updateStatus("🦈 LÊN B6! Bấm '${colItem.raw}'", Color.parseColor("#2E7D32"))
                                               tapPoint(colItem.cx, colItem.cy)
-                                              waitAfterCollect()
+                                              waitAfterCollect("Lên cá B6: '${colItem.raw}'")
                                               break
                                           }
                                           if (ocrEscaped || ocrMenuVisible) {
+                                              if (ocrEscaped) {
+                                                  escapedCount++
+                                                  persistStats("Cá B6 thoát")
+                                              }
                                               updateStatus(if (ocrEscaped) "🦈 Cá B6 thoát -> Quăng lại" else "🦈 Xong B6 -> Quăng lại")
                                               Thread.sleep(100)
                                               break
                                           }
 
-                                          // Kiểm tra nhanh góc trên phải mỗi 1 giây: nếu menu hiện là thoát ngay -> không bao giờ đứng nhảy!
                                           if (fNow - lastMenuCheckMs >= 1000L) {
                                               lastMenuCheckMs = fNow
                                               if (isTopRightMenuVisibleFast()) {
@@ -2685,6 +2769,7 @@ jobs:
                                   }
 
                                   BotState.VLM_RECOVERY -> {
+                                      recoveryCount++
                                       vlmAttempts++
                                       if (vlmAgent?.hasKey() == true && vlmAttempts <= 2) {
                                           updateStatus("Gọi Gemini AI gỡ kẹt ($vlmAttempts/2)...", Color.parseColor("#1565C0"))
@@ -2701,6 +2786,7 @@ jobs:
                                               }
                                               if (act != null && act.shouldTap) {
                                                   addLog("VLM bấm: ${act.reason}")
+                                                  persistStats("AI gỡ kẹt: ${act.reason}")
                                                   updateStatus("AI bấm: ${act.reason}", Color.parseColor("#2E7D32"))
                                                   tapPoint(act.x, act.y)
                                                   Thread.sleep(900)
@@ -2714,6 +2800,7 @@ jobs:
                                       }
 
                                       addLog("Tự gỡ kẹt: đóng popup")
+                                      persistStats("Tự gỡ kẹt (thử đóng popup)")
                                       updateStatus("Tự gỡ kẹt -> thử đóng popup & câu tiếp...", Color.parseColor("#E65100"))
                                       tapPoint(screenW * 0.861f, screenH * 0.072f)
                                       Thread.sleep(450)
@@ -2729,6 +2816,7 @@ jobs:
                               }
                           } catch (e: Exception) {
                               addLog("Lỗi: ${e.message?.take(24)}")
+                              persistStats("Lỗi: ${e.message?.take(30)}")
                               updateStatus("Lỗi: ${e.message}", Color.RED)
                               Thread.sleep(250)
                           }
@@ -2753,6 +2841,7 @@ jobs:
               }
 
               override fun onDestroy() {
+                  persistStats("Dịch vụ dừng (onDestroy)")
                   isRunning = false
                   isWaitingBite = false
                   releaseWakeLockSafe()
@@ -2795,6 +2884,7 @@ jobs:
           import android.content.Context
           import android.content.Intent
           import android.graphics.Color
+          import android.graphics.drawable.GradientDrawable
           import android.media.projection.MediaProjectionManager
           import android.net.Uri
           import android.os.Build
@@ -2804,14 +2894,17 @@ jobs:
           import android.widget.Button
           import android.widget.EditText
           import android.widget.LinearLayout
+          import android.widget.ScrollView
           import android.widget.TextView
           import android.widget.Toast
           import androidx.appcompat.app.AppCompatActivity
+          import java.util.Locale
 
           class MainActivity : AppCompatActivity() {
 
               private val REQ_MEDIA_PROJECTION = 1001
               private lateinit var permStatusText: TextView
+              private lateinit var statsText: TextView
               private lateinit var btnOverlay: Button
               private lateinit var btnAccess: Button
 
@@ -2828,6 +2921,13 @@ jobs:
                   }
               }
 
+              private fun formatDurationVi(sec: Long): String {
+                  val h = sec / 3600
+                  val m = (sec % 3600) / 60
+                  val s = sec % 60
+                  return String.format(Locale.US, "%dg %02dp %02ds", h, m, s)
+              }
+
               private fun refreshPermissionUi() {
                   val hasOverlay = Settings.canDrawOverlays(this)
                   val hasAccess = isAccessibilityEnabled()
@@ -2842,6 +2942,33 @@ jobs:
                   }
               }
 
+              private fun refreshStatsUi() {
+                  val sp = getSharedPreferences("fishbot_stats", Context.MODE_PRIVATE)
+                  val start = sp.getString("session_start", "") ?: ""
+                  if (start.isEmpty()) {
+                      statsText.text = "📊 THỐNG KÊ PHIÊN GẦN NHẤT\nChưa có dữ liệu phiên câu nào."
+                      return
+                  }
+                  val dur = sp.getLong("duration_sec", 0L)
+                  val catches = sp.getInt("catches", 0)
+                  val escaped = sp.getInt("escaped", 0)
+                  val giants = sp.getInt("giants", 0)
+                  val repairs = sp.getInt("repairs", 0)
+                  val recs = sp.getInt("recoveries", 0)
+                  val lastTime = sp.getString("last_time", "--:--:--") ?: "--:--:--"
+                  val lastEvent = sp.getString("last_event", "") ?: ""
+                  val lastBat = sp.getInt("last_bat", 0)
+                  val lastTemp = sp.getInt("last_temp", 0)
+
+                  statsText.text = buildString {
+                      append("📊 THỐNG KÊ PHIÊN GẦN NHẤT\n")
+                      append("• Bắt đầu: $start | Thời gian câu: ${formatDurationVi(dur)}\n")
+                      append("• Đã câu: $catches con | Sổng/Đứt: $escaped | Kéo B6: $giants\n")
+                      append("• Sửa cần: $repairs | Gỡ kẹt: $recs | Pin cuối: $lastBat% (${lastTemp}°C)\n")
+                      append("• Cuối cùng [$lastTime]: $lastEvent")
+                  }
+              }
+
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   val prefs = getSharedPreferences("fishbot_prefs", Context.MODE_PRIVATE)
@@ -2849,29 +2976,50 @@ jobs:
                   val layout = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       setBackgroundColor(Color.WHITE)
-                      setPadding(48, 52, 48, 48)
+                      setPadding(44, 44, 44, 44)
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v13.3 BubbleFix"
+                      text = "FishBot v13.4 Stats"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Cài đè giữ nguyên quyền & tọa độ chấm\n• Diệt 100% bong bóng chat (kể cả có chữ đen cắt ngang & ban đêm)\n• Chặn đứng lỗi tự nhảy khi bật B6 + đưa nút MỒI lên trên cho dễ bấm."
+                      text = "• Đồng hồ thực + Đếm giờ câu + % Pin ngay trên bảng nổi\n• Tự động lưu thống kê phiên câu (sáng dậy mở app xem ngay không bị trôi)\n• Giữ nguyên lõi bắt !, diệt bong bóng chat & khóa ký cài đè của v13.3."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
-                      setPadding(0, 10, 0, 14)
+                      setPadding(0, 8, 0, 12)
+                  }
+
+                  statsText = TextView(this).apply {
+                      textSize = 12.5f
+                      setTextColor(Color.parseColor("#1A237E"))
+                      setPadding(24, 20, 24, 20)
+                      background = GradientDrawable().apply {
+                          setColor(Color.parseColor("#F5F7FA"))
+                          setStroke(2, Color.parseColor("#CFD8DC"))
+                          cornerRadius = 12f
+                      }
+                  }
+
+                  val btnClearStats = Button(this).apply {
+                      text = "Xóa thống kê cũ"
+                      textSize = 11.5f
+                      setOnClickListener {
+                          getSharedPreferences("fishbot_stats", Context.MODE_PRIVATE).edit().clear().apply()
+                          refreshStatsUi()
+                          Toast.makeText(this@MainActivity, "Đã xóa thống kê!", Toast.LENGTH_SHORT).show()
+                      }
                   }
 
                   permStatusText = TextView(this).apply {
                       textSize = 13f
-                      setPadding(0, 4, 0, 12)
+                      setPadding(0, 10, 0, 10)
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v13.3"
+                      text = "▶ KHỞI ĐỘNG BOT v13.4"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -2915,18 +3063,23 @@ jobs:
 
                   layout.addView(title)
                   layout.addView(note)
+                  layout.addView(statsText)
+                  layout.addView(btnClearStats)
                   layout.addView(permStatusText)
                   layout.addView(btnStart)
                   layout.addView(btnOverlay)
                   layout.addView(btnAccess)
                   layout.addView(apiInput)
                   layout.addView(btnSaveKey)
-                  setContentView(layout)
+
+                  val scroll = ScrollView(this).apply { addView(layout) }
+                  setContentView(scroll)
               }
 
               override fun onResume() {
                   super.onResume()
                   refreshPermissionUi()
+                  refreshStatsUi()
               }
 
               @Deprecated("Deprecated in Java")
@@ -2951,8 +3104,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v13.3 BubbleFix
+      - name: Upload APK v13.4 Stats
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v13.3-BUBBLEFIX
+          name: PlayTogether-FishBot-v13.4-STATS
           path: app/build/outputs/apk/debug/app-debug.apk
