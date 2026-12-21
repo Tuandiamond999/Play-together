@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v13.6 AutoSell (Instant Sell + RepairFix + AntiGhost)
+name: Build Play Together Fishing Bot v13.7 SellFix (Accurate AutoSell + Crisp ! Detector)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v13.6 AutoSell
+      - name: Generate Android Project v13.7 SellFix
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV136"
+          rootProject.name = "PlayTogetherBotV137"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 136
-                  versionName "13.6-AUTOSELL"
+                  versionCode 137
+                  versionName "13.7-SELLFIX"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v13.6 AutoSell</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v13.7 SellFix</string>
           </resources>
           EOF
 
@@ -307,31 +307,29 @@ jobs:
                           val minC = min(r, min(g, b))
                           val chroma = maxC - minC
 
-                          val isBubbleBg = (minC > 195 && chroma < 24)
+                          // Chỉ đếm mảng trắng rộng để chặn bong bóng chat, KHÔNG xóa pixel trắng/đen mảnh của dấu !
+                          val isBubbleBg = (minC > 200 && chroma < 22)
                           if (isBubbleBg) {
                               rowBubblePx++
                               totalBubblePx++
                           }
 
-                          val isWhiteNoise = (minC > 215 && chroma < 24)
-                          val isBlackText = (maxC < 48 && chroma < 20)
-
                           val dC = abs(r - bgR[i]) + abs(g - bgG[i]) + abs(b - bgB[i])
-                          if (dC > 20f && !isWhiteNoise && !isBlackText) {
+                          if (dC > 22f) {
                               fgMask[i] = 1
                               fgDelta[i] = dC
                               colCount[x]++
                               totalFg++
-                          } else if (dC <= 20f && !isWhiteNoise && !isBlackText) {
+                          } else {
                               bgR[i] = bgR[i] * 0.96f + r * 0.04f
                               bgG[i] = bgG[i] * 0.96f + g * 0.04f
                               bgB[i] = bgB[i] * 0.96f + b * 0.04f
                           }
                       }
-                      if (rowBubblePx >= 20) chatBubbleRows++
+                      if (rowBubblePx >= 16) chatBubbleRows++
                   }
 
-                  if (chatBubbleRows >= 5 || totalBubblePx >= (area * 18) / 100) return zero
+                  if (chatBubbleRows >= 4 || totalBubblePx >= (area * 16) / 100) return zero
 
                   if (totalFg > (area * 58) / 100) {
                       globalShiftFrames++
@@ -679,6 +677,7 @@ jobs:
 
           class OcrHelper {
               private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+              private val digitRegex = Regex("\\d+")
 
               private fun normalizeText(input: String): String {
                   val replaced = input.replace('đ', 'd').replace('Đ', 'd')
@@ -760,30 +759,46 @@ jobs:
                   }
               }
 
+              /**
+               * Tách giá bán cá bằng Regex (chống lỗi dính ký tự icon tiền sao bên cạnh số giá)
+               */
               fun findFishPriceOnCard(items: List<OcrItem>, screenW: Int, screenH: Int): Int? {
-                  val priceItem = items.firstOrNull {
-                      it.cx > screenW * 0.65f &&
-                      it.cy in (screenH * 0.64f)..(screenH * 0.82f) && run {
-                          val cleaned = it.norm
-                              .replace('o', '0')
-                              .replace(",", "")
-                              .replace(".", "")
-                              .replace(" ", "")
-                          val num = cleaned.toIntOrNull()
-                          num != null && num in 1..10000
+                  for (it in items) {
+                      if (it.cx < screenW * 0.62f || it.cy !in (screenH * 0.60f)..(screenH * 0.84f)) continue
+                      val n = it.norm
+                      if (n.contains("cm") || n.contains("ban") || n.contains("quan") || n.contains("khong") || n.contains("thong")) continue
+                      val repaired = n
+                          .replace('o', '0')
+                          .replace('l', '1')
+                          .replace('i', '1')
+                          .replace('s', '5')
+                          .replace(",", "")
+                          .replace(".", "")
+                      val match = digitRegex.find(repaired)
+                      val num = match?.value?.toIntOrNull()
+                      if (num != null && num in 1..50000) {
+                          return num
                       }
-                  } ?: return null
-                  val cleaned = priceItem.norm
-                      .replace('o', '0')
-                      .replace(",", "")
-                      .replace(".", "")
-                      .replace(" ", "")
-                  return cleaned.toIntOrNull()
+                  }
+                  return null
+              }
+
+              fun hasSpecialFishKeyword(items: List<OcrItem>, screenW: Int, screenH: Int): Boolean {
+                  return items.any {
+                      it.cx > screenW * 0.58f && it.cy < screenH * 0.72f && (
+                          it.norm.contains("dot bien") ||
+                          it.norm.contains("vuong mien") ||
+                          it.norm.contains("khong lo") ||
+                          it.norm.contains("yeu tinh") ||
+                          it.norm.contains("mutant") ||
+                          it.norm.contains("crown")
+                      )
+                  }
               }
 
               fun hasNoVariantText(items: List<OcrItem>, screenW: Int, screenH: Int): Boolean {
                   return items.any {
-                      it.cx > screenW * 0.65f &&
+                      it.cx > screenW * 0.62f &&
                       it.cy in (screenH * 0.45f)..(screenH * 0.72f) && (
                           it.norm.contains("khong") ||
                           it.norm.contains("none")
@@ -800,6 +815,14 @@ jobs:
                           it.norm.contains("xac nhan") ||
                           it.norm.contains("dong y")
                       )
+                  }
+              }
+
+              fun isSellCompleteBannerVisible(items: List<OcrItem>): Boolean {
+                  return items.any {
+                      it.norm.contains("hoan tat ban") ||
+                      it.norm.contains("tien sao") ||
+                      it.norm.contains("nhan duoc")
                   }
               }
 
@@ -843,7 +866,7 @@ jobs:
                               .replace(",", "")
                               .replace(".", "")
                               .replace(" ", "")
-                          val num = cleaned.toIntOrNull()
+                          val num = digitRegex.find(cleaned)?.value?.toIntOrNull()
                           num != null && num in 50..25000
                       }
                   }
@@ -1485,7 +1508,7 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v13.6 AutoSell sẵn sàng")
+                          addLog("v13.7 SellFix sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1593,7 +1616,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v13.6 AutoSell sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v13.7 SellFix sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1832,7 +1855,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV136",
+                      "FishBotV137",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1887,9 +1910,37 @@ jobs:
               }
 
               /**
-               * Quét độc lập bảng "Thông tin sửa chữa" (không phụ thuộc menu góc trên phải)
+               * Kiểm tra nhanh xem giữa màn hình có hộp thoại nền trắng (như Thông tin sửa chữa) không
                */
+              private fun hasCenterWhiteDialogFast(): Boolean {
+                  val crop = grabCrop(
+                      (screenW * 0.34f).toInt(),
+                      (screenH * 0.18f).toInt(),
+                      (screenW * 0.66f).toInt(),
+                      (screenH * 0.28f).toInt(),
+                      step = 8,
+                      waitMs = 60L
+                  ) ?: return false
+                  return try {
+                      val w = crop.bmp.width
+                      val h = crop.bmp.height
+                      val px = IntArray(w * h)
+                      crop.bmp.getPixels(px, 0, w, 0, 0, w, h)
+                      var whiteCnt = 0
+                      for (p in px) {
+                          val r = (p shr 16) and 0xFF
+                          val g = (p shr 8) and 0xFF
+                          val b = p and 0xFF
+                          if (r > 230 && g > 230 && b > 230) whiteCnt++
+                      }
+                      px.isNotEmpty() && whiteCnt > (px.size * 55) / 100
+                  } finally {
+                      crop.bmp.recycle()
+                  }
+              }
+
               private fun tryHandleRepairDialog(): Boolean {
+                  if (!hasCenterWhiteDialogFast()) return false
                   val crop = grabCrop(
                       (screenW * 0.22f).toInt(),
                       (screenH * 0.12f).toInt(),
@@ -1919,19 +1970,16 @@ jobs:
                   }
               }
 
-              /**
-               * Xác nhận bấm OK trên bảng "Hoàn tất bán hàng" sau khi bấm Bán ngay
-               */
               private fun confirmSellCompleteOk() {
+                  Thread.sleep(320)
                   val start = SystemClock.elapsedRealtime()
                   var tappedOk = false
-                  while (isRunning && SystemClock.elapsedRealtime() - start < 2200L) {
-                      Thread.sleep(220)
+                  while (isRunning && SystemClock.elapsedRealtime() - start < 2000L) {
                       val crop = grabCrop(
                           (screenW * 0.25f).toInt(),
-                          (screenH * 0.58f).toInt(),
+                          (screenH * 0.15f).toInt(),
                           (screenW * 0.75f).toInt(),
-                          (screenH * 0.90f).toInt(),
+                          (screenH * 0.88f).toInt(),
                           step = 2,
                           waitMs = 95L
                       )
@@ -1948,10 +1996,16 @@ jobs:
                               tappedOk = true
                               break
                           }
+                          if (ocrHelper?.isSellCompleteBannerVisible(items) == true) {
+                              addLog("Thấy bảng bán -> bấm OK")
+                              tapPoint(screenW * 0.50f, screenH * 0.76f)
+                              tappedOk = true
+                              break
+                          }
                       }
+                      Thread.sleep(180)
                   }
                   if (!tappedOk && isRunning) {
-                      // Dự phòng bấm giữa nút OK xanh dương của bảng Hoàn tất bán hàng
                       tapPoint(screenW * 0.50f, screenH * 0.76f)
                   }
               }
@@ -2019,17 +2073,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v136"
+                  val channelId = "fish_bot_v137"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v13.6 AutoSell", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v13.7 SellFix", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v13.6 AutoSell")
-                      .setContentText("Tự bán cá tầm thường • Sửa cần độc lập • Kéo Boss B6")
+                      .setContentTitle("FishBot v13.7 SellFix")
+                      .setContentText("Đọc giá cá chính xác • Bắt ! chuẩn ngày đêm • Kéo Boss B6")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(136, notif)
+                  startForeground(137, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -2570,17 +2624,6 @@ jobs:
                   }
               }
 
-              private fun shouldSellThisFish(items: List<OcrItem>): Boolean {
-                  if (autoSellMode == 0) return false
-                  val sellBtn = ocrHelper?.findSellNowButton(items, screenW, screenH) ?: return false
-                  if (autoSellMode == 3) return true
-                  val noVariant = ocrHelper?.hasNoVariantText(items, screenW, screenH) == true
-                  if (!noVariant) return false
-                  val price = ocrHelper?.findFishPriceOnCard(items, screenW, screenH) ?: return false
-                  val maxPrice = if (autoSellMode == 1) 50 else 100
-                  return price <= maxPrice
-              }
-
               private fun startBotLoop() {
                   botExecutor.execute {
                       var state = if (autoBait && bitesSinceBait >= 5) BotState.BAITING else BotState.CASTING
@@ -2684,10 +2727,8 @@ jobs:
 
                                       updateStatus("Quăng cần... (Cá: $catchCount)")
                                       tapDotCenter(castDot)
-                                      // Chờ 1150ms cho hoạt ảnh vung cần & camera ổn định hẳn (tránh giật ảo giây 1-2)
                                       Thread.sleep(1150)
 
-                                      // Kiểm tra độc lập bảng "Thông tin sửa chữa" (vì bảng này ẩn menu góc trên phải)
                                       if (tryHandleRepairDialog()) {
                                           failedCastCount = 0
                                           lastProgressMs = SystemClock.elapsedRealtime()
@@ -2837,7 +2878,8 @@ jobs:
                                               lastHitX = -1
                                           }
 
-                                          val instantHit = score >= (aiThresholdPct + 18).coerceAtMost(75)
+                                          val instantHit = (res.hasTwoPart && score >= (aiThresholdPct + 16).coerceAtMost(74)) ||
+                                              score >= (aiThresholdPct + 24).coerceAtMost(82)
                                           if (instantHit || consecutiveHits >= 2) {
                                               addLog("GIẬT ! $score% (2p=${res.hasTwoPart}, hit=$consecutiveHits)")
                                               updateStatus("THẤY ! ($score%) -> GIẬT NGAY!", Color.parseColor("#2E7D32"))
@@ -2869,6 +2911,7 @@ jobs:
                                       var bossDetected = false
                                       var storedLabel = "Bảo quản"
                                       var attempt = 0
+                                      var priceRetryCount = 0
                                       val maxCollectWait = 9000L
 
                                       while (isRunning && SystemClock.elapsedRealtime() - waitStart < maxCollectWait) {
@@ -2883,16 +2926,16 @@ jobs:
                                               }
                                           }
 
-                                          val sharpPass = (attempt % 2 == 1)
+                                          // Luôn ưu tiên quét step=1 sắc nét toàn bộ thẻ cá bên phải (đọc tên + biến thể + giá + nút)
+                                          val sharpPass = (attempt % 3 != 0)
                                           val crop = if (sharpPass) {
-                                              // Quét rộng hơn chút ở nửa phải để đọc đủ: Thông tin biến thể + Giá bán + Bán ngay + Bảo quản
                                               grabCrop(
-                                                  (screenW * 0.55f).toInt(),
-                                                  (screenH * 0.44f).toInt(),
+                                                  (screenW * 0.58f).toInt(),
+                                                  (screenH * 0.08f).toInt(),
                                                   (screenW * 0.99f).toInt(),
                                                   (screenH * 0.98f).toInt(),
                                                   step = 1,
-                                                  waitMs = 95L
+                                                  waitMs = 110L
                                               )
                                           } else {
                                               grabCrop(
@@ -2921,21 +2964,49 @@ jobs:
                                                   break
                                               }
 
-                                              // Ưu tiên kiểm tra Bán ngay cho cá tầm thường
                                               val sellItem = ocrHelper?.findSellNowButton(items, screenW, screenH)
-                                              if (sellItem != null && shouldSellThisFish(items)) {
-                                                  val p = ocrHelper?.findFishPriceOnCard(items, screenW, screenH) ?: 0
-                                                  soldCount++
-                                                  storedLabel = "Bán ngay (${p}đ)"
-                                                  addLog("💰 Bán ngay (${p}đ)")
-                                                  updateStatus("💰 Bán ngay (${p}đ)...", Color.parseColor("#2E7D32"))
-                                                  tapPoint(sellItem.cx, sellItem.cy)
-                                                  confirmSellCompleteOk()
-                                                  stored = true
-                                                  break
+                                              val collectItem = ocrHelper?.findCollectOrRewardButton(items, screenH)
+
+                                              if (autoSellMode > 0 && sellItem != null) {
+                                                  val hasSpecial = ocrHelper?.hasSpecialFishKeyword(items, screenW, screenH) == true
+                                                  val noVar = ocrHelper?.hasNoVariantText(items, screenW, screenH) == true
+                                                  val price = ocrHelper?.findFishPriceOnCard(items, screenW, screenH)
+
+                                                  if (autoSellMode == 3) {
+                                                      soldCount++
+                                                      storedLabel = "Bán ngay (${price ?: 0}đ)"
+                                                      addLog("💰 Bán tất (${price ?: "?"}đ)")
+                                                      updateStatus("💰 Bán ngay...", Color.parseColor("#2E7D32"))
+                                                      tapPoint(sellItem.cx, sellItem.cy)
+                                                      confirmSellCompleteOk()
+                                                      stored = true
+                                                      break
+                                                  }
+
+                                                  if (hasSpecial) {
+                                                      addLog("Giữ cá đặc biệt (${price ?: "?"}đ)")
+                                                  } else if (price == null && priceRetryCount < 3) {
+                                                      // Thẻ cá có thể còn đang trượt vào -> chờ 140ms đọc lại giá trước khi quyết định
+                                                      priceRetryCount++
+                                                      Thread.sleep(140)
+                                                      continue
+                                                  } else {
+                                                      val maxPrice = if (autoSellMode == 1) 50 else 100
+                                                      if (price != null && price <= maxPrice && noVar) {
+                                                          soldCount++
+                                                          storedLabel = "Bán ngay (${price}đ)"
+                                                          addLog("💰 Bán ${price}đ (<= $maxPrice)")
+                                                          updateStatus("💰 Bán ngay (${price}đ)...", Color.parseColor("#2E7D32"))
+                                                          tapPoint(sellItem.cx, sellItem.cy)
+                                                          confirmSellCompleteOk()
+                                                          stored = true
+                                                          break
+                                                      } else {
+                                                          addLog("Giữ cá ${price ?: "?"}đ (noVar=$noVar)")
+                                                      }
+                                                  }
                                               }
 
-                                              val collectItem = ocrHelper?.findCollectOrRewardButton(items, screenH)
                                               if (collectItem != null) {
                                                   if (ocrHelper?.isStoreFishButton(collectItem) == true) {
                                                       lastStoreX = collectItem.cx
@@ -3288,13 +3359,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v13.6 AutoSell"
+                      text = "FishBot v13.7 SellFix"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Tự bấm Bán ngay -> OK với cá tầm thường (<=50đ, không biến thể)\n• Sửa dứt điểm lỗi tự bấm tiền sửa cần (không phụ thuộc menu góc phải)\n• Chờ camera ổn định 1.15s chống giật ảo + cài đè giữ nguyên quyền."
+                      text = "• Quét giá cá sắc nét (step=1 + tách số + chờ 3 nhịp) bán chuẩn cá <=50đ\n• Khôi phục lõi trắng/viền đen của dấu ! giúp bắt chuẩn cả ngày lẫn đêm\n• Tự giữ cá đột biến, vương miện, khổng lồ + cài đè giữ nguyên quyền."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 8, 0, 12)
@@ -3327,7 +3398,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v13.6"
+                      text = "▶ KHỞI ĐỘNG BOT v13.7"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -3412,8 +3483,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v13.6 AutoSell
+      - name: Upload APK v13.7 SellFix
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v13.6-AUTOSELL
+          name: PlayTogether-FishBot-v13.7-SELLFIX
           path: app/build/outputs/apk/debug/app-debug.apk
