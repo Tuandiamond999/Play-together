@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v14.2 BeigeAll (Sell All Beige Circle Fish)
+name: Build Play Together Fishing Bot v14.3 TrashFix Turbo (Trash Store + Fast Tap)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v14.2 BeigeAll
+      - name: Generate Android Project v14.3 TrashFix Turbo
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV142"
+          rootProject.name = "PlayTogetherBotV143"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 142
-                  versionName "14.2-BEIGEALL"
+                  versionCode 143
+                  versionName "14.3-TURBO"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v14.2 BeigeAll</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v14.3 TrashFix Turbo</string>
           </resources>
           EOF
 
@@ -692,7 +692,7 @@ jobs:
                   offsetY: Int,
                   step: Int,
                   excludeScreenRect: Rect? = null,
-                  timeoutMs: Long = 1200L
+                  timeoutMs: Long = 1000L
               ): List<OcrItem> {
                   return try {
                       val image = InputImage.fromBitmap(bmp, 0)
@@ -743,6 +743,16 @@ jobs:
                       n == "quan" ||
                       n == "store" ||
                       n == "keep"
+              }
+
+              fun isTrashCardText(items: List<OcrItem>): Boolean {
+                  return items.any {
+                      val n = it.norm
+                      n.contains("tai che") ||
+                      n.contains("mam non") ||
+                      n.contains("recycle") ||
+                      n.contains("doi lay")
+                  }
               }
 
               fun findSellNowButton(items: List<OcrItem>, screenW: Int, screenH: Int): OcrItem? {
@@ -1074,7 +1084,7 @@ jobs:
               ) {
                   val jitterX = Random.nextInt(-3, 4).toFloat()
                   val jitterY = Random.nextInt(-3, 4).toFloat()
-                  val duration = if (chargingMode) Random.nextLong(35L, 50L) else Random.nextLong(22L, 36L)
+                  val duration = if (chargingMode) Random.nextLong(22L, 32L) else Random.nextLong(15L, 24L)
                   val tx = (x + jitterX).coerceAtLeast(5f)
                   val ty = (y + jitterY).coerceAtLeast(5f)
 
@@ -1186,6 +1196,12 @@ jobs:
                   val isCommonBeige: Boolean,
                   val beigePx: Int,
                   val rarePx: Int
+              )
+
+              private data class GreenButtonPos(
+                  val found: Boolean,
+                  val cx: Float,
+                  val cy: Float
               )
 
               private lateinit var windowManager: WindowManager
@@ -1504,7 +1520,7 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v14.2 BeigeAll sẵn sàng")
+                          addLog("v14.3 Turbo sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1612,7 +1628,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v14.2 BeigeAll sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v14.3 Turbo sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1757,8 +1773,8 @@ jobs:
                           val nowMs = SystemClock.elapsedRealtime()
                           val hasJobs = pendingCropJobs.isNotEmpty()
                           val minInterval = when {
-                              isWaitingBite -> if (ecoMode || batteryTempC >= 40.5f) 40L else 28L
-                              else -> 35L
+                              isWaitingBite -> if (ecoMode || batteryTempC >= 40.5f) 38L else 26L
+                              else -> 28L
                           }
                           if (nowMs - lastCaptureMs < minInterval && !hasJobs) return@setOnImageAvailableListener
                           lastCaptureMs = nowMs
@@ -1815,7 +1831,7 @@ jobs:
                               }
                           }
 
-                          val cacheGap = if (isWaitingBite) 480L else 120L
+                          val cacheGap = if (isWaitingBite) 480L else 100L
                           if (nowMs - lastHalfCacheMs >= cacheGap) {
                               lastHalfCacheMs = nowMs
                               updateHalfCacheFromPlane(buffer, rowStride, pixelStride, bufLimit)
@@ -1851,7 +1867,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV142",
+                      "FishBotV143",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1866,7 +1882,7 @@ jobs:
                   x1: Int,
                   y1: Int,
                   step: Int = 2,
-                  waitMs: Long = 110L,
+                  waitMs: Long = 100L,
                   minCacheMs: Long = 0L
               ): CropResult? {
                   val sx0 = x0.coerceIn(0, screenW - 2)
@@ -1898,9 +1914,81 @@ jobs:
               }
 
               /**
-               * Đo màu vùng vòng tròn độ hiếm phía sau con cá trên thẻ.
-               * Nới tỷ lệ beige >= rare để cá đóng băng/đột biến thân xanh trong vòng nâu nhạt vẫn nhận chuẩn là nâu nhạt.
+               * Quét trực tiếp nút xanh lá "Bán ngay" ở góc dưới-trái thẻ cá (tránh nhầm thẻ Rác vốn không có nút xanh lá)
                */
+              private fun findGreenSellButtonOnCard(crop: CropResult): GreenButtonPos {
+                  val bmp = crop.bmp
+                  val bw = bmp.width
+                  val bh = bmp.height
+                  if (bw < 40 || bh < 40) return GreenButtonPos(false, 0f, 0f)
+
+                  val sx0 = (((screenW * 0.69f).toInt() - crop.offsetX) / crop.step).coerceIn(0, bw - 2)
+                  val sx1 = (((screenW * 0.82f).toInt() - crop.offsetX) / crop.step).coerceIn(sx0 + 2, bw)
+                  val sy0 = (((screenH * 0.77f).toInt() - crop.offsetY) / crop.step).coerceIn(0, bh - 2)
+                  val sy1 = (((screenH * 0.92f).toInt() - crop.offsetY) / crop.step).coerceIn(sy0 + 2, bh)
+
+                  val w = sx1 - sx0
+                  val h = sy1 - sy0
+                  if (w < 10 || h < 10) return GreenButtonPos(false, 0f, 0f)
+
+                  val px = IntArray(w * h)
+                  bmp.getPixels(px, 0, w, sx0, sy0, w, h)
+
+                  var greenCnt = 0
+                  var sumX = 0L
+                  var sumY = 0L
+                  for (y in 0 until h step 2) {
+                      val rowOff = y * w
+                      for (x in 0 until w step 2) {
+                          val p = px[rowOff + x]
+                          val r = (p shr 16) and 0xFF
+                          val g = (p shr 8) and 0xFF
+                          val b = p and 0xFF
+                          if (g > 140 && g > r + 50 && g > b + 50) {
+                              greenCnt++
+                              sumX += (sx0 + x)
+                              sumY += (sy0 + y)
+                          }
+                      }
+                  }
+                  if (greenCnt >= 35) {
+                      val cx = crop.offsetX + (sumX.toFloat() / greenCnt) * crop.step
+                      val cy = crop.offsetY + (sumY.toFloat() / greenCnt) * crop.step
+                      return GreenButtonPos(true, cx, cy)
+                  }
+                  return GreenButtonPos(false, 0f, 0f)
+              }
+
+              /**
+               * Kiểm tra nhanh nút xanh dương "OK" trên bảng "Hoàn tất bán hàng" (bấm ngay không cần chờ OCR)
+               */
+              private fun hasBlueSellOkButtonFast(): Boolean {
+                  val crop = grabCrop(
+                      (screenW * 0.43f).toInt(),
+                      (screenH * 0.72f).toInt(),
+                      (screenW * 0.57f).toInt(),
+                      (screenH * 0.82f).toInt(),
+                      step = 4,
+                      waitMs = 60L
+                  ) ?: return false
+                  return try {
+                      val w = crop.bmp.width
+                      val h = crop.bmp.height
+                      val px = IntArray(w * h)
+                      crop.bmp.getPixels(px, 0, w, 0, 0, w, h)
+                      var blueCnt = 0
+                      for (p in px) {
+                          val r = (p shr 16) and 0xFF
+                          val g = (p shr 8) and 0xFF
+                          val b = p and 0xFF
+                          if (b > 195 && g > 145 && r < 115 && (b - r) > 95) blueCnt++
+                      }
+                      px.isNotEmpty() && blueCnt > (px.size * 35) / 100
+                  } finally {
+                      crop.bmp.recycle()
+                  }
+              }
+
               private fun analyzeCircleColorOnCard(crop: CropResult): CircleColorStats {
                   val bmp = crop.bmp
                   val bw = bmp.width
@@ -1930,14 +2018,11 @@ jobs:
                           val g = (p shr 8) and 0xFF
                           val b = p and 0xFF
 
-                          // Bỏ qua nền trắng tinh của thẻ
                           if (r > 246 && g > 246 && b > 246) continue
 
-                          // Nâu nhạt / be đặc trưng của ô cá thường
                           val isBeige = (r in 192..246 && g in 186..243 && b in 162..228 &&
                               r >= b + 4 && (r - b) <= 44 && abs(r - g) <= 18)
 
-                          // Các màu vòng hiếm: Xanh lá, Xanh dương/Cyan, Tím/Hồng
                           val isGreen = (g > r + 15 && g > b + 28)
                           val isBlue = (b > r + 20 && g > r + 8)
                           val isPurple = (r > g + 18 && b > g + 18)
@@ -1955,7 +2040,7 @@ jobs:
               }
 
               private fun isTopRightMenuVisibleFast(minFreshMs: Long = 0L): Boolean {
-                  val wait = if (minFreshMs > 0L) 350L else 120L
+                  val wait = if (minFreshMs > 0L) 260L else 100L
                   val crop = grabCrop(
                       (screenW * 0.52f).toInt(),
                       0,
@@ -1966,7 +2051,7 @@ jobs:
                       minCacheMs = minFreshMs
                   ) ?: return false
                   return try {
-                      val items = ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 700L)
+                      val items = ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 600L)
                           ?: emptyList()
                       ocrHelper?.isTopRightMenuVisible(items, screenW, screenH) == true
                   } finally {
@@ -1981,7 +2066,7 @@ jobs:
                       (screenW * 0.66f).toInt(),
                       (screenH * 0.28f).toInt(),
                       step = 8,
-                      waitMs = 60L
+                      waitMs = 50L
                   ) ?: return false
                   return try {
                       val w = crop.bmp.width
@@ -2009,10 +2094,10 @@ jobs:
                       (screenW * 0.78f).toInt(),
                       (screenH * 0.88f).toInt(),
                       step = 2,
-                      waitMs = 100L
+                      waitMs = 90L
                   ) ?: return false
                   return try {
-                      val items = ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 850L)
+                      val items = ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 750L)
                           ?: emptyList()
                       if (ocrHelper?.isRepairDialogVisible(items) == true) {
                           val repairBtn = ocrHelper?.findRepairPriceOrConfirm(items, screenW, screenH)
@@ -2022,7 +2107,7 @@ jobs:
                               persistStats("Tự sửa cần ('${repairBtn.raw}')")
                               updateStatus("Tự sửa cần '${repairBtn.raw}'...", Color.parseColor("#E65100"))
                               tapPoint(repairBtn.cx, repairBtn.cy)
-                              Thread.sleep(520)
+                              Thread.sleep(420)
                               return true
                           }
                       }
@@ -2033,42 +2118,54 @@ jobs:
               }
 
               private fun confirmSellCompleteOk() {
-                  Thread.sleep(320)
+                  Thread.sleep(160)
                   val start = SystemClock.elapsedRealtime()
                   var tappedOk = false
-                  while (isRunning && SystemClock.elapsedRealtime() - start < 2000L) {
-                      val crop = grabCrop(
-                          (screenW * 0.25f).toInt(),
-                          (screenH * 0.15f).toInt(),
-                          (screenW * 0.75f).toInt(),
-                          (screenH * 0.88f).toInt(),
-                          step = 2,
-                          waitMs = 95L
-                      )
-                      if (crop != null) {
-                          val items = try {
-                              ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 700L) ?: emptyList()
-                          } finally {
-                              crop.bmp.recycle()
-                          }
-                          val okBtn = ocrHelper?.findSellCompleteOkButton(items, screenW, screenH)
-                          if (okBtn != null) {
-                              addLog("Hoàn tất bán -> OK")
-                              tapPoint(okBtn.cx, okBtn.cy)
-                              tappedOk = true
-                              break
-                          }
-                          if (ocrHelper?.isSellCompleteBannerVisible(items) == true) {
-                              addLog("Thấy bảng bán -> bấm OK")
-                              tapPoint(screenW * 0.50f, screenH * 0.76f)
-                              tappedOk = true
-                              break
+                  var checks = 0
+                  while (isRunning && SystemClock.elapsedRealtime() - start < 1300L) {
+                      checks++
+                      // Bắt nhanh nút OK xanh dương ở giữa-dưới (không tốn thời gian chờ OCR)
+                      if (hasBlueSellOkButtonFast()) {
+                          addLog("Hoàn tất bán -> OK nhanh")
+                          tapPoint(screenW * 0.50f, screenH * 0.77f)
+                          tappedOk = true
+                          break
+                      }
+                      // Dự phòng quét OCR ở nhịp 3 và 6
+                      if (checks == 3 || checks == 6) {
+                          val crop = grabCrop(
+                              (screenW * 0.25f).toInt(),
+                              (screenH * 0.15f).toInt(),
+                              (screenW * 0.75f).toInt(),
+                              (screenH * 0.88f).toInt(),
+                              step = 2,
+                              waitMs = 80L
+                          )
+                          if (crop != null) {
+                              val items = try {
+                                  ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 550L) ?: emptyList()
+                              } finally {
+                                  crop.bmp.recycle()
+                              }
+                              val okBtn = ocrHelper?.findSellCompleteOkButton(items, screenW, screenH)
+                              if (okBtn != null) {
+                                  addLog("Hoàn tất bán -> OK")
+                                  tapPoint(okBtn.cx, okBtn.cy)
+                                  tappedOk = true
+                                  break
+                              }
+                              if (ocrHelper?.isSellCompleteBannerVisible(items) == true) {
+                                  addLog("Thấy bảng bán -> bấm OK")
+                                  tapPoint(screenW * 0.50f, screenH * 0.77f)
+                                  tappedOk = true
+                                  break
+                              }
                           }
                       }
-                      Thread.sleep(180)
+                      Thread.sleep(80)
                   }
                   if (!tappedOk && isRunning) {
-                      tapPoint(screenW * 0.50f, screenH * 0.76f)
+                      tapPoint(screenW * 0.50f, screenH * 0.77f)
                   }
               }
 
@@ -2108,10 +2205,10 @@ jobs:
                       (screenW * 0.80f).toInt(),
                       (screenH * 0.20f).toInt(),
                       step = 2,
-                      waitMs = 95L
+                      waitMs = 85L
                   ) ?: return false
                   return try {
-                      val items = ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 700L)
+                      val items = ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 600L)
                           ?: emptyList()
                       if (ocrHelper?.isMonsterFishBanner(items, screenW, screenH) == true) {
                           true
@@ -2135,17 +2232,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v142"
+                  val channelId = "fish_bot_v143"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v14.2 BeigeAll", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v14.3 Turbo", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v14.2 BeigeAll")
-                      .setContentText("Cứ vòng nâu nhạt là bán tuốt (cả vương miện/đóng băng/đột biến)")
+                      .setContentTitle("FishBot v14.3 TrashFix Turbo")
+                      .setContentText("Rác tự bấm Bảo quản • Bán cá nâu nhạt • Bấm siêu nhanh")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(142, notif)
+                  startForeground(143, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -2630,9 +2727,9 @@ jobs:
                   ocrExecutor.execute {
                       try {
                           Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-                          val crop = grabCrop(0, 0, screenW, screenH, step = 2, waitMs = 150L) ?: return@execute
+                          val crop = grabCrop(0, 0, screenW, screenH, step = 2, waitMs = 120L) ?: return@execute
                           val items = try {
-                              ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 1000L) ?: emptyList()
+                              ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 850L) ?: emptyList()
                           } finally {
                               crop.bmp.recycle()
                           }
@@ -2655,7 +2752,7 @@ jobs:
                   fishExecutor.execute {
                       try {
                           Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-                          val crop = grabCrop(0, 0, screenW, screenH, step = 2, waitMs = 110L) ?: return@execute
+                          val crop = grabCrop(0, 0, screenW, screenH, step = 2, waitMs = 100L) ?: return@execute
                           val fish = try {
                               det.detectBestFish(crop.bmp, 0.28f)
                           } finally {
@@ -2682,17 +2779,9 @@ jobs:
               private fun waitAfterCollect(note: String = "Thu hoạch thành công") {
                   catchCount++
                   persistStats(note)
-                  Thread.sleep(200)
-                  val deadline = SystemClock.elapsedRealtime() + 360L
-                  while (isRunning && SystemClock.elapsedRealtime() < deadline) {
-                      if (isTopRightMenuVisibleFast()) {
-                          Thread.sleep(60)
-                          break
-                      }
-                      Thread.sleep(40)
-                  }
+                  Thread.sleep(140)
                   if (catchCount % 40 == 0) {
-                      val restSec = Random.nextInt(6, 11)
+                      val restSec = Random.nextInt(5, 9)
                       updateStatus("Nghỉ nhịp ${restSec}s (Cá: $catchCount)...")
                       Thread.sleep(restSec * 1000L)
                   }
@@ -2753,15 +2842,15 @@ jobs:
                                   BotState.BAITING -> {
                                       updateStatus("Tự gắn mồi câu...")
                                       tapDotCenter(baitDot)
-                                      Thread.sleep(460)
+                                      Thread.sleep(380)
 
                                       tapPoint(screenW * 0.46f, screenH * 0.30f)
-                                      Thread.sleep(300)
+                                      Thread.sleep(240)
 
-                                      val crop = grabCrop((screenW * 0.50f).toInt(), (screenH * 0.62f).toInt(), screenW, screenH, step = 2, waitMs = 150L)
+                                      val crop = grabCrop((screenW * 0.50f).toInt(), (screenH * 0.62f).toInt(), screenW, screenH, step = 2, waitMs = 120L)
                                       if (crop != null) {
                                           val items = try {
-                                              ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 1000L) ?: emptyList()
+                                              ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 850L) ?: emptyList()
                                           } finally {
                                               crop.bmp.recycle()
                                           }
@@ -2769,22 +2858,22 @@ jobs:
                                           if (baitAction != null) {
                                               updateStatus("Bấm '${baitAction.raw}'")
                                               tapPoint(baitAction.cx, baitAction.cy)
-                                              Thread.sleep(480)
+                                              Thread.sleep(380)
                                           }
                                       }
                                       tapPoint(screenW * 0.861f, screenH * 0.072f)
-                                      Thread.sleep(280)
+                                      Thread.sleep(220)
 
-                                      val closeCrop = grabCrop(0, 0, screenW, (screenH * 0.45f).toInt(), step = 2, waitMs = 150L)
+                                      val closeCrop = grabCrop(0, 0, screenW, (screenH * 0.45f).toInt(), step = 2, waitMs = 120L)
                                       if (closeCrop != null) {
                                           val itemsClose = try {
-                                              ocrHelper?.scanCrop(closeCrop.bmp, closeCrop.offsetX, closeCrop.offsetY, closeCrop.step, getPanelExcludeRect(), 900L) ?: emptyList()
+                                              ocrHelper?.scanCrop(closeCrop.bmp, closeCrop.offsetX, closeCrop.offsetY, closeCrop.step, getPanelExcludeRect(), 750L) ?: emptyList()
                                           } finally {
                                               closeCrop.bmp.recycle()
                                           }
                                           if (ocrHelper?.isBaitDialogOpen(itemsClose) == true) {
                                               tapPoint(screenW * 0.861f, screenH * 0.072f)
-                                              Thread.sleep(260)
+                                              Thread.sleep(200)
                                           }
                                       }
 
@@ -2802,7 +2891,7 @@ jobs:
                                       updateStatus("Quăng cần... (Cá: $catchCount)")
                                       val castTapMs = SystemClock.elapsedRealtime()
                                       tapDotCenter(castDot)
-                                      Thread.sleep(1150)
+                                      Thread.sleep(850)
 
                                       if (tryHandleRepairDialog()) {
                                           failedCastCount = 0
@@ -2810,7 +2899,7 @@ jobs:
                                           continue
                                       }
 
-                                      val menuStillUp = isTopRightMenuVisibleFast(minFreshMs = castTapMs + 350L)
+                                      val menuStillUp = isTopRightMenuVisibleFast(minFreshMs = castTapMs + 300L)
                                       if (menuStillUp) {
                                           val checkCrop = grabCrop(
                                               0,
@@ -2818,12 +2907,12 @@ jobs:
                                               screenW,
                                               screenH,
                                               step = 2,
-                                              waitMs = 200L,
-                                              minCacheMs = castTapMs + 350L
+                                              waitMs = 150L,
+                                              minCacheMs = castTapMs + 300L
                                           )
                                           if (checkCrop != null) {
                                               val items = try {
-                                                  ocrHelper?.scanCrop(checkCrop.bmp, checkCrop.offsetX, checkCrop.offsetY, checkCrop.step, getPanelExcludeRect(), 1000L) ?: emptyList()
+                                                  ocrHelper?.scanCrop(checkCrop.bmp, checkCrop.offsetX, checkCrop.offsetY, checkCrop.step, getPanelExcludeRect(), 850L) ?: emptyList()
                                               } finally {
                                                   checkCrop.bmp.recycle()
                                               }
@@ -2837,7 +2926,7 @@ jobs:
                                                       lastStoreX = keepItem.cx; lastStoreY = keepItem.cy; lastStoreValid = true
                                                   }
                                                   tapPoint(keepItem.cx, keepItem.cy)
-                                                  Thread.sleep(280)
+                                                  Thread.sleep(200)
                                                   failedCastCount = 0
                                                   continue
                                               }
@@ -2847,7 +2936,7 @@ jobs:
                                                   persistStats("Tự sửa cần ('${repairItem.raw}')")
                                                   updateStatus("OCR tự sửa '${repairItem.raw}'")
                                                   tapPoint(repairItem.cx, repairItem.cy)
-                                                  Thread.sleep(480)
+                                                  Thread.sleep(380)
                                                   failedCastCount = 0
                                                   continue
                                               }
@@ -2860,7 +2949,7 @@ jobs:
                                               state = BotState.VLM_RECOVERY
                                               continue
                                           }
-                                          Thread.sleep(200)
+                                          Thread.sleep(150)
                                           continue
                                       }
 
@@ -2896,7 +2985,7 @@ jobs:
                                           continue
                                       }
 
-                                      if (!sensorsArmed && elapsed >= 1100L) {
+                                      if (!sensorsArmed && elapsed >= 900L) {
                                           sensorsArmed = true
                                           if (vibMode) vibDetector.arm(true)
                                       }
@@ -2912,12 +3001,12 @@ jobs:
                                           requestAbortSmallFish = false
                                           updateStatus("Bỏ bóng nhỏ B$lastFishGrade -> Quăng lại!")
                                           tapDotCenter(reelDot)
-                                          Thread.sleep(360)
+                                          Thread.sleep(260)
                                           state = BotState.CASTING
                                           continue
                                       }
 
-                                      if (elapsed > 1400L && (ocrEscaped || ocrMenuVisible)) {
+                                      if (elapsed > 1300L && (ocrEscaped || ocrMenuVisible)) {
                                           if (ocrEscaped) {
                                               escapedCount++
                                               persistStats("Cá sổng/đứt dây")
@@ -2925,7 +3014,7 @@ jobs:
                                           addLog(if (ocrEscaped) "Cá sổng/đứt dây" else "Menu hiện -> quăng lại")
                                           failedCastCount = if (ocrMenuVisible) failedCastCount + 1 else 0
                                           updateStatus("Cần chưa thả -> Quăng lại ngay!")
-                                          Thread.sleep(80)
+                                          Thread.sleep(60)
                                           state = BotState.CASTING
                                           continue
                                       }
@@ -2985,7 +3074,7 @@ jobs:
                                           val pTag = if (res.hasTwoPart) "2p" else "1p"
                                           updateStatus("${fishTag}Rình ! $score%($pTag) M:$lastPeakPct%")
                                       }
-                                      Thread.sleep(10L)
+                                      Thread.sleep(8L)
                                   }
 
                                   BotState.REELING -> {
@@ -2994,7 +3083,7 @@ jobs:
                                       bitesSinceBait++
                                       failedCastCount = 0
                                       lastProgressMs = SystemClock.elapsedRealtime()
-                                      Thread.sleep(360)
+                                      Thread.sleep(220)
                                       state = BotState.COLLECTING
                                   }
 
@@ -3014,7 +3103,7 @@ jobs:
                                           attempt++
                                           val elapsedCol = SystemClock.elapsedRealtime() - waitStart
 
-                                          if (giantFightEnabled && elapsedCol >= 650L && attempt % 2 == 1) {
+                                          if (giantFightEnabled && elapsedCol >= 600L && attempt % 2 == 1) {
                                               if (isMonsterFishActiveFast()) {
                                                   bossDetected = true
                                                   addLog("Phát hiện Boss Cá khổng lồ!")
@@ -3030,7 +3119,7 @@ jobs:
                                                   (screenW * 0.99f).toInt(),
                                                   (screenH * 0.98f).toInt(),
                                                   step = 1,
-                                                  waitMs = 160L
+                                                  waitMs = 110L
                                               )
                                           } else {
                                               grabCrop(
@@ -3039,14 +3128,15 @@ jobs:
                                                   (screenW * 0.99f).toInt(),
                                                   screenH,
                                                   step = 2,
-                                                  waitMs = 120L
+                                                  waitMs = 95L
                                               )
                                           }
 
                                           if (crop != null) {
                                               val circleStats = if (sharpPass) analyzeCircleColorOnCard(crop) else CircleColorStats(false, 0, 0)
+                                              val greenSellBtn = if (sharpPass) findGreenSellButtonOnCard(crop) else GreenButtonPos(false, 0f, 0f)
                                               val items = try {
-                                                  ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 950L) ?: emptyList()
+                                                  ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 800L) ?: emptyList()
                                               } finally {
                                                   crop.bmp.recycle()
                                               }
@@ -3056,25 +3146,27 @@ jobs:
                                                   addLog("Cá sổng/đứt dây")
                                                   persistStats("Cá sổng/đứt dây")
                                                   updateStatus("Cá sổng/đứt dây -> Quăng lại ngay")
-                                                  Thread.sleep(90)
+                                                  Thread.sleep(60)
                                                   break
                                               }
 
                                               val sellItem = ocrHelper?.findSellNowButton(items, screenW, screenH)
                                               val collectItem = ocrHelper?.findCollectOrRewardButton(items, screenH)
-                                              val isFishCard = (sellItem != null) || (collectItem != null && ocrHelper?.isStoreFishButton(collectItem) == true)
+                                              val isTrash = ocrHelper?.isTrashCardText(items) == true
+                                              // Chỉ coi là thẻ bán được khi KHÔNG phải rác và thực sự có nút xanh lá Bán ngay
+                                              val hasSellButton = !isTrash && (sellItem != null || greenSellBtn.found)
 
-                                              if (autoSellMode > 0 && isFishCard && !cardSettled) {
+                                              if (autoSellMode > 0 && hasSellButton && !cardSettled) {
                                                   cardSettled = true
-                                                  Thread.sleep(380)
+                                                  Thread.sleep(180)
                                                   continue
                                               }
 
-                                              if (autoSellMode > 0 && isFishCard) {
+                                              if (autoSellMode > 0 && hasSellButton) {
                                                   val hasSpecial = ocrHelper?.hasSpecialFishKeyword(items, screenW, screenH) == true
                                                   val price = ocrHelper?.findFishPriceOnCard(items, screenW, screenH)
-                                                  val sellX = sellItem?.cx ?: ((collectItem?.cx ?: (screenW * 0.865f)) - screenW * 0.105f)
-                                                  val sellY = sellItem?.cy ?: (collectItem?.cy ?: (screenH * 0.845f))
+                                                  val sellX = sellItem?.cx ?: greenSellBtn.cx
+                                                  val sellY = sellItem?.cy ?: greenSellBtn.cy
 
                                                   if (autoSellMode == 4) {
                                                       soldCount++
@@ -3088,7 +3180,6 @@ jobs:
                                                   }
 
                                                   if (autoSellMode == 1) {
-                                                      // Cứ vòng tròn nâu nhạt là bán tuốt (bỏ qua mọi từ khóa vương miện/đóng băng/đột biến)
                                                       if (circleStats.isCommonBeige) {
                                                           soldCount++
                                                           storedLabel = "Bán nâu nhạt (${price ?: 0}đ)"
@@ -3103,9 +3194,9 @@ jobs:
                                                       }
                                                   } else if (hasSpecial) {
                                                       addLog("Giữ cá đặc biệt (${price ?: "?"}đ)")
-                                                  } else if (price == null && priceRetryCount < 3) {
+                                                  } else if (price == null && priceRetryCount < 2) {
                                                       priceRetryCount++
-                                                      Thread.sleep(140)
+                                                      Thread.sleep(100)
                                                       continue
                                                   } else {
                                                       val maxPrice = if (autoSellMode == 2) 50 else 100
@@ -3130,8 +3221,8 @@ jobs:
                                                       lastStoreY = collectItem.cy
                                                       lastStoreValid = true
                                                   }
-                                                  storedLabel = collectItem.raw
-                                                  addLog("Thu hoạch: '${collectItem.raw}'")
+                                                  storedLabel = if (isTrash) "Rác -> ${collectItem.raw}" else collectItem.raw
+                                                  addLog(if (isTrash) "♻️ Rác -> bấm '${collectItem.raw}'" else "Thu hoạch: '${collectItem.raw}'")
                                                   updateStatus("Bấm '${collectItem.raw}'")
                                                   tapPoint(collectItem.cx, collectItem.cy)
                                                   stored = true
@@ -3140,12 +3231,12 @@ jobs:
                                               updateStatus("Chờ cá lên / thẻ (${elapsedCol / 1000}s)...")
                                           }
 
-                                          if (elapsedCol >= 2000L && attempt % 3 == 0 && isTopRightMenuVisibleFast(minFreshMs = waitStart + 1000L)) {
+                                          if (elapsedCol >= 1800L && attempt % 3 == 0 && isTopRightMenuVisibleFast(minFreshMs = waitStart + 900L)) {
                                               menuReturned = true
                                               addLog("Menu đã hiện -> quăng lại")
                                               break
                                           }
-                                          Thread.sleep(25)
+                                          Thread.sleep(15)
                                       }
 
                                       if (stored) {
@@ -3157,7 +3248,7 @@ jobs:
                                           lastProgressMs = SystemClock.elapsedRealtime()
                                           state = BotState.GIANT_FIGHT
                                       } else if (!escaped && !menuReturned && lastStoreValid) {
-                                          if (!isTopRightMenuVisibleFast(minFreshMs = waitStart + 1000L)) {
+                                          if (!isTopRightMenuVisibleFast(minFreshMs = waitStart + 900L)) {
                                               addLog("Dự phòng bấm Bảo quản")
                                               updateStatus("Dự phòng bấm Bảo quản")
                                               tapPoint(lastStoreX, lastStoreY)
@@ -3205,12 +3296,12 @@ jobs:
                                               addLog("B6 đứt dây/thoát")
                                               persistStats("Cá B6 đứt dây/thoát")
                                               updateStatus("🦈 Cá B6 đứt dây -> Quăng lại")
-                                              Thread.sleep(120)
+                                              Thread.sleep(100)
                                               break
                                           }
                                           if (fightElapsed >= 2500L && ocrMenuVisible) {
                                               addLog("B6 xong -> Menu hiện")
-                                              Thread.sleep(100)
+                                              Thread.sleep(80)
                                               break
                                           }
 
@@ -3267,7 +3358,7 @@ jobs:
                                           updateStatus("Gọi Gemini AI gỡ kẹt ($vlmAttempts/2)...", Color.parseColor("#1565C0"))
                                           setOverlaysVisible(false)
                                           Thread.sleep(100)
-                                          val crop = grabCrop(0, 0, screenW, screenH, step = 2, waitMs = 200L)
+                                          val crop = grabCrop(0, 0, screenW, screenH, step = 2, waitMs = 180L)
                                           setOverlaysVisible(true)
 
                                           if (crop != null) {
@@ -3281,7 +3372,7 @@ jobs:
                                                   persistStats("AI gỡ kẹt: ${act.reason}")
                                                   updateStatus("AI bấm: ${act.reason}", Color.parseColor("#2E7D32"))
                                                   tapPoint(act.x, act.y)
-                                                  Thread.sleep(900)
+                                                  Thread.sleep(800)
                                                   failedCastCount = 0
                                                   vlmAttempts = 0
                                                   lastProgressMs = SystemClock.elapsedRealtime()
@@ -3295,9 +3386,9 @@ jobs:
                                       persistStats("Tự gỡ kẹt ($consecutiveRecoveries/10)")
                                       updateStatus("Tự gỡ kẹt ($consecutiveRecoveries/10) -> đóng popup...", Color.parseColor("#E65100"))
                                       tapPoint(screenW * 0.861f, screenH * 0.072f)
-                                      Thread.sleep(450)
+                                      Thread.sleep(400)
                                       tapPoint(screenW * 0.50f, screenH * 0.12f)
-                                      Thread.sleep(4000)
+                                      Thread.sleep(3200)
                                       failedCastCount = 0
                                       vlmAttempts = 0
                                       lastProgressMs = SystemClock.elapsedRealtime()
@@ -3310,7 +3401,7 @@ jobs:
                               addLog("Lỗi: ${e.message?.take(24)}")
                               persistStats("Lỗi: ${e.message?.take(30)}")
                               updateStatus("Lỗi: ${e.message}", Color.RED)
-                              Thread.sleep(250)
+                              Thread.sleep(200)
                           }
                       }
                       isWaitingBite = false
@@ -3476,13 +3567,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v14.2 BeigeAll"
+                      text = "FishBot v14.3 TrashFix Turbo"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Chế độ 💰 BÁN: THƯỜNG -> Cứ vòng tròn màu nâu nhạt là bán tuốt\n• Không giữ lại vương miện, đóng băng hay đột biến nếu nền vòng là nâu nhạt\n• Chỉ giữ lại các loại cá vòng tròn hiếm (xanh lá, xanh dương, tím)."
+                      text = "• Nhận diện nút xanh lá Bán ngay -> Rác không có nút bán sẽ bấm Bảo quản ngay\n• Bắt màu nút OK xanh dương bấm siêu tốc, rút ngắn độ trễ toàn chu kỳ\n• Cá vòng nâu nhạt (cả vương miện/đóng băng/đột biến) tự bán tuốt."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 8, 0, 12)
@@ -3515,7 +3606,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v14.2"
+                      text = "▶ KHỞI ĐỘNG BOT v14.3"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -3600,8 +3691,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v14.2 BeigeAll
+      - name: Upload APK v14.3 TrashFix Turbo
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v14.2-BEIGEALL
+          name: PlayTogether-FishBot-v14.3-TURBO
           path: app/build/outputs/apk/debug/app-debug.apk
