@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v14.4 StableTurbo (AntiSnow + FastCast + TrashFix)
+name: Build Play Together Fishing Bot v14.5 RockSolid (TapFix + NoLoop + BrightBg)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v14.4 StableTurbo
+      - name: Generate Android Project v14.5 RockSolid
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV144"
+          rootProject.name = "PlayTogetherBotV145"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 144
-                  versionName "14.4-STABLE"
+                  versionCode 145
+                  versionName "14.5-ROCKSOLID"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v14.4 StableTurbo</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v14.5 RockSolid</string>
           </resources>
           EOF
 
@@ -291,12 +291,9 @@ jobs:
                   fgMask.fill(0)
                   colCount.fill(0)
                   var totalFg = 0
-                  var chatBubbleRows = 0
-                  var totalBubblePx = 0
 
                   for (y in 0 until gSize) {
                       val rowOff = y * gSize
-                      var rowBubblePx = 0
                       for (x in 0 until gSize) {
                           val i = rowOff + x
                           val p = pixels[i]
@@ -308,14 +305,8 @@ jobs:
                           val minC = min(r, min(g, b))
                           val chroma = maxC - minC
 
-                          val isBubbleBg = (minC > 195 && chroma < 24)
-                          if (isBubbleBg) {
-                              rowBubblePx++
-                              totalBubblePx++
-                          }
-
-                          // Khôi phục lọc tuyết rơi & bọt sóng trắng (chroma thấp, độ sáng cao)
-                          val isWhiteNoise = (minC > 210 && chroma < 26)
+                          // Lọc điểm trắng động (tuyết rơi, bọt sóng trắng) nhưng KHÔNG khóa cả ô trên nền cát/tuyết
+                          val isWhiteNoise = (minC > 215 && chroma < 24)
 
                           val dC = abs(r - bgR[i]) + abs(g - bgG[i]) + abs(b - bgB[i])
                           if (dC > 26f && !isWhiteNoise) {
@@ -323,16 +314,13 @@ jobs:
                               fgDelta[i] = dC
                               colCount[x]++
                               totalFg++
-                          } else if (dC <= 26f && !isWhiteNoise) {
+                          } else if (dC <= 26f) {
                               bgR[i] = bgR[i] * 0.96f + r * 0.04f
                               bgG[i] = bgG[i] * 0.96f + g * 0.04f
                               bgB[i] = bgB[i] * 0.96f + b * 0.04f
                           }
                       }
-                      if (rowBubblePx >= 16) chatBubbleRows++
                   }
-
-                  if (chatBubbleRows >= 4 || totalBubblePx >= (area * 16) / 100) return zero
 
                   if (totalFg > (area * 52) / 100) {
                       globalShiftFrames++
@@ -351,7 +339,6 @@ jobs:
                       globalShiftFrames = 0
                   }
 
-                  // Chặn bông tuyết / hạt nhiễu nhỏ (< 18px)
                   if (totalFg < 18) return zero
 
                   val stripW = 11
@@ -399,7 +386,6 @@ jobs:
 
                   val bh = maxY - minY + 1
                   val bw = (maxX - minX + 1).coerceAtLeast(1)
-                  // Dấu ! thật cao tối thiểu 10px trên lưới 64x64 (loại hạt tuyết bé)
                   if (bh < 10 || bh > 58) return zero
                   val aspect = bh.toFloat() / bw.toFloat()
                   if (aspect < 1.35f) return zero
@@ -1091,7 +1077,8 @@ jobs:
               ) {
                   val jitterX = Random.nextInt(-3, 4).toFloat()
                   val jitterY = Random.nextInt(-3, 4).toFloat()
-                  val duration = if (chargingMode) Random.nextLong(20L, 30L) else Random.nextLong(15L, 24L)
+                  // 45-62ms: đủ 2 khung hình Unity để 100% phát bấm GIẬT/CÂU đều ăn dù cắm sạc hay rút sạc
+                  val duration = Random.nextLong(45L, 63L)
                   val tx = (x + jitterX).coerceAtLeast(5f)
                   val ty = (y + jitterY).coerceAtLeast(5f)
 
@@ -1527,7 +1514,7 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v14.4 StableTurbo sẵn sàng")
+                          addLog("v14.5 RockSolid sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1635,7 +1622,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v14.4 StableTurbo sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v14.5 RockSolid sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1874,7 +1861,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV144",
+                      "FishBotV145",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -2231,17 +2218,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v144"
+                  val channelId = "fish_bot_v145"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v14.4 StableTurbo", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v14.5 RockSolid", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v14.4 StableTurbo")
-                      .setContentText("Chặn tuyết & sóng • Vung cần siêu nhanh • Bán cá chuẩn")
+                      .setContentTitle("FishBot v14.5 RockSolid")
+                      .setContentText("Chạm 45-62ms không rớt phím • Hết vòng lặp sổng • Câu mọi nền")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(144, notif)
+                  startForeground(145, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -2778,7 +2765,6 @@ jobs:
               private fun waitAfterCollect(note: String = "Thu hoạch thành công") {
                   catchCount++
                   persistStats(note)
-                  // Chờ đúng 320ms để bảng game đóng hẳn -> nút CÂU hiện ra bấm phát ăn ngay (không trượt)
                   Thread.sleep(320)
                   if (catchCount % 40 == 0) {
                       val restSec = Random.nextInt(5, 9)
@@ -2891,10 +2877,8 @@ jobs:
 
                                       updateStatus("Quăng cần... (Cá: $catchCount)")
                                       tapDotCenter(castDot)
-                                      // Chờ đúng 750ms cho cần vung & phao rơi -> vào thẳng Rình ! (không bị OCR chặn luồng)
                                       Thread.sleep(750)
 
-                                      // Kiểm tra siêu nhanh (~20ms) xem có bảng trắng sửa cần không
                                       if (tryHandleRepairDialog()) {
                                           failedCastCount = 0
                                           lastProgressMs = SystemClock.elapsedRealtime()
@@ -2960,20 +2944,26 @@ jobs:
                                           continue
                                       }
 
-                                      if (elapsed > 1300L && (ocrEscaped || ocrMenuVisible)) {
+                                      if (elapsed > 1800L && (ocrEscaped || ocrMenuVisible)) {
                                           if (ocrEscaped) {
                                               escapedCount++
                                               persistStats("Cá sổng/đứt dây")
+                                              addLog("Cá sổng/đứt dây -> chờ tắt chữ")
+                                              ocrEscaped = false
+                                              ocrMenuVisible = false
+                                              Thread.sleep(1200)
+                                          } else {
+                                              addLog("Chưa thả -> quăng lại")
+                                              failedCastCount++
+                                              ocrMenuVisible = false
+                                              Thread.sleep(150)
                                           }
-                                          addLog(if (ocrEscaped) "Cá sổng/đứt dây" else "Chưa thả -> quăng lại")
-                                          failedCastCount = if (ocrMenuVisible) failedCastCount + 1 else 0
                                           updateStatus("Quăng lại ngay...")
-                                          Thread.sleep(50)
                                           state = BotState.CASTING
                                           continue
                                       }
-                                      val ocrGap = if (ecoMode || batteryTempC >= 40.5f) 2000L else 1200L
-                                      if (now - lastOcrTrigger > ocrGap && elapsed > 1000L) {
+                                      val ocrGap = if (ecoMode || batteryTempC >= 40.5f) 2000L else 1300L
+                                      if (now - lastOcrTrigger > ocrGap && elapsed > 1600L) {
                                           lastOcrTrigger = now
                                           triggerAsyncOcrCheck(alsoFindCollect = false)
                                       }
@@ -2998,7 +2988,6 @@ jobs:
                                               score >= aiThresholdPct
                                           }
 
-                                          // BẮT BUỘC đứng yên cả X lẫn Y trong 2 khung hình liên tiếp (loại sạch tuyết rơi & sóng đánh)
                                           if (validCandidate) {
                                               val sameSpot = (lastHitX != -1 && lastHitY != -1 &&
                                                   abs(res.centerX - lastHitX) <= 4 &&
@@ -3037,7 +3026,7 @@ jobs:
                                       bitesSinceBait++
                                       failedCastCount = 0
                                       lastProgressMs = SystemClock.elapsedRealtime()
-                                      Thread.sleep(220)
+                                      Thread.sleep(240)
                                       state = BotState.COLLECTING
                                   }
 
@@ -3097,10 +3086,12 @@ jobs:
                                               if (ocrHelper?.isFishEscapedText(items) == true) {
                                                   escaped = true
                                                   escapedCount++
-                                                  addLog("Cá sổng/đứt dây")
+                                                  addLog("Cá sổng/đứt dây -> chờ tắt chữ")
                                                   persistStats("Cá sổng/đứt dây")
-                                                  updateStatus("Cá sổng/đứt dây -> Quăng lại ngay")
-                                                  Thread.sleep(60)
+                                                  updateStatus("Cá sổng/đứt dây -> Quăng lại...")
+                                                  ocrEscaped = false
+                                                  ocrMenuVisible = false
+                                                  Thread.sleep(1200)
                                                   break
                                               }
 
@@ -3249,7 +3240,8 @@ jobs:
                                               addLog("B6 đứt dây/thoát")
                                               persistStats("Cá B6 đứt dây/thoát")
                                               updateStatus("🦈 Cá B6 đứt dây -> Quăng lại")
-                                              Thread.sleep(100)
+                                              ocrEscaped = false
+                                              Thread.sleep(1200)
                                               break
                                           }
                                           if (fightElapsed >= 2500L && ocrMenuVisible) {
@@ -3520,13 +3512,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v14.4 StableTurbo"
+                      text = "FishBot v14.5 RockSolid"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Khôi phục lọc tuyết/bọt sóng trắng + khóa tọa độ đứng yên X/Y 2 khung hình\n• Bỏ OCR chặn lúc quăng cần + canh chuẩn 320ms đóng bảng -> vung cần siêu nhanh\n• Rác tự bấm Bảo quản, cá vòng nâu nhạt tự bán tuốt."
+                      text = "• Cố định thời gian nhấn 45-62ms -> 100% ăn phím GIẬT/CÂU dù cắm hay rút sạc\n• Chặn vòng lặp đọc nhầm chữ 'Cá sổng/đứt dây' cũ\n• Gỡ khóa nền sáng -> câu tốt cả trên bãi cát/tuyết trắng."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 8, 0, 12)
@@ -3559,7 +3551,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v14.4"
+                      text = "▶ KHỞI ĐỘNG BOT v14.5"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -3644,8 +3636,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v14.4 StableTurbo
+      - name: Upload APK v14.5 RockSolid
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v14.4-STABLE
+          name: PlayTogether-FishBot-v14.5-ROCKSOLID
           path: app/build/outputs/apk/debug/app-debug.apk
