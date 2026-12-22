@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v15.1 Final (ClassicCore + Overlay Exclusion)
+name: Build Play Together Fishing Bot v15.2 CrownFix (ClassicCore + Crown Confirm OCR)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v15.1 Final
+      - name: Generate Android Project v15.2 CrownFix
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV151"
+          rootProject.name = "PlayTogetherBotV152"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 151
-                  versionName "15.1-FINAL"
+                  versionCode 152
+                  versionName "15.2-CROWNFIX"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v15.1 Final</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v15.2 CrownFix</string>
           </resources>
           EOF
 
@@ -1474,7 +1474,7 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v15.1 Final sẵn sàng")
+                          addLog("v15.2 CrownFix sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1582,7 +1582,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v15.1 Final sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v15.2 CrownFix sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1837,7 +1837,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV151",
+                      "FishBotV152",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1994,7 +1994,6 @@ jobs:
                   val px = IntArray(w * h)
                   bmp.getPixels(px, 0, w, sx0, sy0, w, h)
 
-                  // Loại trừ hoàn toàn nút tròn GIẬT (màu xanh lá) để không nhận nhầm thành nút Bán ngay
                   val exReel = reelExcludeRect
                   var greenCnt = 0
                   var sumX = 0L
@@ -2200,18 +2199,59 @@ jobs:
                   }
               }
 
+              /**
+               * Xử lý cả bảng "Hoàn tất bán hàng" (OK ở giữa) lẫn bảng "Xác nhận bán" (2 nút Không / Xác nhận cho cá Vương miện)
+               */
               private fun confirmSellCompleteOk() {
-                  Thread.sleep(160)
+                  Thread.sleep(180)
                   val start = SystemClock.elapsedRealtime()
                   var tappedOk = false
-                  while (isRunning && SystemClock.elapsedRealtime() - start < 1400L) {
+                  while (isRunning && SystemClock.elapsedRealtime() - start < 2800L) {
                       if (hasSellCompleteDialogFast()) {
                           addLog("Hoàn tất bán -> OK")
                           tapPoint(screenW * 0.50f, screenH * 0.77f)
                           tappedOk = true
                           break
                       }
-                      Thread.sleep(55)
+                      if (hasCenterWhiteDialogFast()) {
+                          val crop = grabCrop(
+                              (screenW * 0.22f).toInt(),
+                              (screenH * 0.14f).toInt(),
+                              (screenW * 0.78f).toInt(),
+                              (screenH * 0.88f).toInt(),
+                              step = 2,
+                              waitMs = 80L
+                          )
+                          if (crop != null) {
+                              val items = try {
+                                  ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 650L) ?: emptyList()
+                              } finally {
+                                  crop.bmp.recycle()
+                              }
+                              val confirmBtn = items.firstOrNull {
+                                  it.cy > screenH * 0.55f && (
+                                      it.norm.contains("xac nhan") ||
+                                      it.norm.contains("xacnhan") ||
+                                      it.norm == "confirm" ||
+                                      it.norm == "ok" ||
+                                      it.norm.contains("dong y")
+                                  )
+                              }
+                              if (confirmBtn != null) {
+                                  val isOk = (confirmBtn.norm == "ok")
+                                  addLog("Hộp thoại bán -> '${confirmBtn.raw}'")
+                                  tapPoint(confirmBtn.cx, confirmBtn.cy)
+                                  if (isOk) {
+                                      tappedOk = true
+                                      break
+                                  } else {
+                                      Thread.sleep(220)
+                                      continue
+                                  }
+                              }
+                          }
+                      }
+                      Thread.sleep(60)
                   }
                   if (!tappedOk && isRunning) {
                       tapPoint(screenW * 0.50f, screenH * 0.77f)
@@ -2275,17 +2315,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v151"
+                  val channelId = "fish_bot_v152"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v15.1 Final", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v15.2 CrownFix", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v15.1 Final")
-                      .setContentText("Lõi bắt ! gốc • Bán cá thường chuẩn • Chặn nhầm nút GIẬT/CÂU")
+                      .setContentTitle("FishBot v15.2 CrownFix")
+                      .setContentText("Lõi bắt ! gốc • Tự bấm Xác nhận bán cá vương miện & OK")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(151, notif)
+                  startForeground(152, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -3667,13 +3707,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v15.1 Final"
+                      text = "FishBot v15.2 CrownFix"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Loại trừ vùng nút tròn GIẬT & CÂU khỏi bộ quét màu -> không bao giờ bấm nhầm thẻ Mảnh thư / Rác\n• Giữ nguyên 100% lõi bắt ! gốc, tốc độ bấm và logic bán cá thường của v15.0."
+                      text = "• Tự đọc OCR & bấm 'Xác nhận' khi bán cá Vương miện / level cao, sau đó bấm 'OK'\n• Giữ nguyên 100% lõi bắt ! gốc, tốc độ bấm, loại trừ nút GIẬT/CÂU và logic bán của v15.1."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 8, 0, 12)
@@ -3706,7 +3746,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v15.1"
+                      text = "▶ KHỞI ĐỘNG BOT v15.2"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -3791,8 +3831,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v15.1 Final
+      - name: Upload APK v15.2 CrownFix
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v15.1-FINAL
+          name: PlayTogether-FishBot-v15.2-CROWNFIX
           path: app/build/outputs/apk/debug/app-debug.apk
