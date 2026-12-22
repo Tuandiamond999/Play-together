@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v14.9 SellFix (ClassicCore + Fixed AutoSell)
+name: Build Play Together Fishing Bot v15.0 SellSure (ClassicCore + Guaranteed AutoSell)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v14.9 SellFix
+      - name: Generate Android Project v15.0 SellSure
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV149"
+          rootProject.name = "PlayTogetherBotV150"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 149
-                  versionName "14.9-SELLFIX"
+                  versionCode 150
+                  versionName "15.0-SELLSURE"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v14.9 SellFix</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v15.0 SellSure</string>
           </resources>
           EOF
 
@@ -1472,7 +1472,7 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v14.9 SellFix sẵn sàng")
+                          addLog("v15.0 SellSure sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1580,7 +1580,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v14.9 SellFix sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v15.0 SellSure sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1819,7 +1819,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV149",
+                      "FishBotV150",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1865,7 +1865,10 @@ jobs:
                   return extractCropFromHalfCache(sx0, sy0, sx1, sy1, st)
               }
 
-              private fun regionWhiteRatio(crop: CropResult, rx0: Float, ry0: Float, rx1: Float, ry1: Float): Float {
+              /**
+               * Đo tỷ lệ nền sáng/trắng/kem (>215) trong khung thẻ cá -> không bị trượt do chữ trên thẻ
+               */
+              private fun regionLightRatio(crop: CropResult, rx0: Float, ry0: Float, rx1: Float, ry1: Float): Float {
                   val bmp = crop.bmp
                   val bw = bmp.width
                   val bh = bmp.height
@@ -1879,33 +1882,32 @@ jobs:
                   if (w < 4 || h < 4) return 0f
                   val px = IntArray(w * h)
                   bmp.getPixels(px, 0, w, sx0, sy0, w, h)
-                  var whiteCnt = 0
+                  var lightCnt = 0
                   for (p in px) {
                       val r = (p shr 16) and 0xFF
                       val g = (p shr 8) and 0xFF
                       val b = p and 0xFF
-                      if (r > 236 && g > 236 && b > 236) whiteCnt++
+                      if (r > 215 && g > 215 && b > 215) lightCnt++
                   }
-                  return if (px.isNotEmpty()) whiteCnt.toFloat() / px.size.toFloat() else 0f
+                  return if (px.isNotEmpty()) lightCnt.toFloat() / px.size.toFloat() else 0f
               }
 
-              private fun hasStrictWhiteCardBackground(crop: CropResult): Boolean {
-                  val topWhite = regionWhiteRatio(crop, 0.71f, 0.09f, 0.96f, 0.16f)
-                  val midWhite = regionWhiteRatio(crop, 0.70f, 0.44f, 0.96f, 0.56f)
-                  return topWhite >= 0.65f && midWhite >= 0.62f
+              private fun hasCardBackground(crop: CropResult): Boolean {
+                  val ratio = regionLightRatio(crop, 0.72f, 0.14f, 0.96f, 0.74f)
+                  return ratio >= 0.30f
               }
 
               private fun isFishCardOpenNow(): Boolean {
                   val crop = grabCrop(
                       (screenW * 0.68f).toInt(),
-                      (screenH * 0.08f).toInt(),
+                      (screenH * 0.12f).toInt(),
                       (screenW * 0.98f).toInt(),
-                      (screenH * 0.60f).toInt(),
+                      (screenH * 0.76f).toInt(),
                       step = 4,
                       waitMs = 50L
                   ) ?: return false
                   return try {
-                      hasStrictWhiteCardBackground(crop)
+                      hasCardBackground(crop)
                   } finally {
                       crop.bmp.recycle()
                   }
@@ -1955,9 +1957,6 @@ jobs:
                   return ButtonPos(false, 0f, 0f)
               }
 
-              /**
-               * Mở rộng vùng quét nút xanh lá Bán ngay cho màn hình dài 20:9
-               */
               private fun findGreenSellButtonOnCard(crop: CropResult): ButtonPos {
                   val bmp = crop.bmp
                   val bw = bmp.width
@@ -2012,8 +2011,8 @@ jobs:
                       waitMs = 55L
                   ) ?: return false
                   return try {
-                      val whiteTop = regionWhiteRatio(crop, 0.36f, 0.58f, 0.64f, 0.68f)
-                      if (whiteTop < 0.52f) return false
+                      val whiteTop = regionLightRatio(crop, 0.36f, 0.58f, 0.64f, 0.68f)
+                      if (whiteTop < 0.40f) return false
 
                       val bmp = crop.bmp
                       val bw = bmp.width
@@ -2041,9 +2040,6 @@ jobs:
                   }
               }
 
-              /**
-               * Chỉ soi VIỀN NGOÀI của vòng tròn cá (bỏ qua phần ruột ở giữa) -> không bao giờ nhầm màu thân cá thành cá hiếm
-               */
               private fun analyzeCircleColorOnCard(crop: CropResult): CircleColorStats {
                   val bmp = crop.bmp
                   val bw = bmp.width
@@ -2074,7 +2070,6 @@ jobs:
                       for (x in 0 until w step 2) {
                           val dx = (x - halfW) / halfW
                           val dist2 = dx * dx + dy2
-                          // Chỉ lấy dải viền ngoài (0.42..1.05), bỏ qua phần ruột giữa (nơi thân cá nằm)
                           if (dist2 < 0.42f || dist2 > 1.05f) continue
 
                           val p = px[rowOff + x]
@@ -2256,17 +2251,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v149"
+                  val channelId = "fish_bot_v150"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v14.9 SellFix", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v15.0 SellSure", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v14.9 SellFix")
-                      .setContentText("Lõi bắt ! gốc ổn định • Vá bán cá thường chuẩn 20:9")
+                      .setContentTitle("FishBot v15.0 SellSure")
+                      .setContentText("Lõi bắt ! gốc ổn định • Chắc chắn bấm bán cá thường")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(149, notif)
+                  startForeground(150, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -3123,13 +3118,13 @@ jobs:
                                                   waitMs = 60L
                                               )
                                               if (cardCrop != null) {
-                                                  val hasCard = hasStrictWhiteCardBackground(cardCrop)
-                                                  val blueStore = if (hasCard) findBlueStoreButtonOnCard(cardCrop) else ButtonPos(false, 0f, 0f)
-                                                  val greenSell = if (hasCard) findGreenSellButtonOnCard(cardCrop) else ButtonPos(false, 0f, 0f)
-                                                  val circleStats = if (hasCard && greenSell.found && autoSellMode == 1 && cardSettled) analyzeCircleColorOnCard(cardCrop) else CircleColorStats(false, 0, 0)
+                                                  val hasCard = hasCardBackground(cardCrop)
+                                                  val greenSell = findGreenSellButtonOnCard(cardCrop)
+                                                  val blueStore = if (hasCard || greenSell.found) findBlueStoreButtonOnCard(cardCrop) else ButtonPos(false, 0f, 0f)
+                                                  val circleStats = if (greenSell.found && autoSellMode == 1 && cardSettled) analyzeCircleColorOnCard(cardCrop) else CircleColorStats(false, 0, 0)
                                                   cardCrop.bmp.recycle()
 
-                                                  if (hasCard && (blueStore.found || greenSell.found)) {
+                                                  if (greenSell.found || (hasCard && blueStore.found)) {
                                                       if (!cardSettled) {
                                                           cardSettled = true
                                                           Thread.sleep(220)
@@ -3177,17 +3172,19 @@ jobs:
                                                   }
                                               }
 
+                                              // Luồng OCR dự phòng: CŨNG kiểm tra Bán ngay trước khi bấm Bảo quản
                                               if (nowCol - lastOcrFallbackMs >= 1200L) {
                                                   lastOcrFallbackMs = nowCol
                                                   val fbCrop = grabCrop(
                                                       (screenW * 0.15f).toInt(),
-                                                      (screenH * 0.25f).toInt(),
+                                                      (screenH * 0.14f).toInt(),
                                                       (screenW * 0.99f).toInt(),
                                                       screenH,
                                                       step = 2,
                                                       waitMs = 80L
                                                   )
                                                   if (fbCrop != null) {
+                                                      val fbCircle = if (autoSellMode == 1) analyzeCircleColorOnCard(fbCrop) else CircleColorStats(false, 0, 0)
                                                       val items = try {
                                                           ocrHelper?.scanCrop(fbCrop.bmp, fbCrop.offsetX, fbCrop.offsetY, fbCrop.step, getPanelExcludeRect(), 600L) ?: emptyList()
                                                       } finally {
@@ -3204,6 +3201,18 @@ jobs:
                                                           ocrEscaped = false
                                                           ocrMenuVisible = false
                                                           Thread.sleep(1150)
+                                                          break
+                                                      }
+                                                      val isTrashFb = ocrHelper?.isTrashCardText(items) == true
+                                                      val sellFb = ocrHelper?.findSellNowButton(items, screenW, screenH)
+                                                      if (!isTrashFb && sellFb != null && (autoSellMode == 4 || (autoSellMode == 1 && fbCircle.isCommonBeige))) {
+                                                          soldCount++
+                                                          storedLabel = "Bán OCR (${fbCircle.beigePx}/${fbCircle.rarePx})"
+                                                          addLog("💰 Bán OCR (be=${fbCircle.beigePx}, hiếm=${fbCircle.rarePx})")
+                                                          updateStatus("💰 Bán ngay...", Color.parseColor("#2E7D32"))
+                                                          tapPoint(sellFb.cx, sellFb.cy)
+                                                          confirmSellCompleteOk()
+                                                          stored = true
                                                           break
                                                       }
                                                       val col = ocrHelper?.findCollectOrRewardButton(items, screenH)
@@ -3235,8 +3244,7 @@ jobs:
                                               waitMs = 95L
                                           )
                                           if (crop != null) {
-                                              val hasCard = hasStrictWhiteCardBackground(crop)
-                                              val greenSellBtn = if (hasCard) findGreenSellButtonOnCard(crop) else ButtonPos(false, 0f, 0f)
+                                              val greenSellBtn = findGreenSellButtonOnCard(crop)
                                               val items = try {
                                                   ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 750L) ?: emptyList()
                                               } finally {
@@ -3636,13 +3644,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v14.9 SellFix"
+                      text = "FishBot v15.0 SellSure"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Vá dứt điểm lỗi Bán Thường: mở rộng vùng quét nút xanh lá cho màn 20:9\n• Chỉ soi viền ngoài vòng tròn cá -> không nhầm màu thân cá thành cá hiếm\n• Giữ nguyên 100% lõi bắt ! gốc & nhịp bấm chuẩn của v14.8."
+                      text = "• Mở khóa nhận diện nền thẻ cá (hết lỗi trượt sang Bảo quản)\n• Bắt thẳng nút xanh lá Bán ngay + bọc lót cả luồng OCR dự phòng\n• Giữ nguyên 100% lõi bắt ! gốc & tốc độ bấm chuẩn của v14.8."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 8, 0, 12)
@@ -3675,7 +3683,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v14.9"
+                      text = "▶ KHỞI ĐỘNG BOT v15.0"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -3760,8 +3768,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v14.9 SellFix
+      - name: Upload APK v15.0 SellSure
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v14.9-SELLFIX
+          name: PlayTogether-FishBot-v15.0-SELLSURE
           path: app/build/outputs/apk/debug/app-debug.apk
