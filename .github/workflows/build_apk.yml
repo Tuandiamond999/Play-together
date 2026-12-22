@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v14.8 ClassicCore (Classic Strike + Calibrated Pixel)
+name: Build Play Together Fishing Bot v14.9 SellFix (ClassicCore + Fixed AutoSell)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v14.8 ClassicCore
+      - name: Generate Android Project v14.9 SellFix
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV148"
+          rootProject.name = "PlayTogetherBotV149"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 148
-                  versionName "14.8-CLASSIC"
+                  versionCode 149
+                  versionName "14.9-SELLFIX"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v14.8 ClassicCore</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v14.9 SellFix</string>
           </resources>
           EOF
 
@@ -1472,7 +1472,7 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v14.8 ClassicCore sẵn sàng")
+                          addLog("v14.9 SellFix sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1580,7 +1580,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v14.8 ClassicCore sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v14.9 SellFix sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1819,7 +1819,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV148",
+                      "FishBotV149",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1918,9 +1918,9 @@ jobs:
                   if (bw < 20 || bh < 20) return ButtonPos(false, 0f, 0f)
 
                   val sx0 = (((screenW * 0.74f).toInt() - crop.offsetX) / crop.step).coerceIn(0, bw - 2)
-                  val sx1 = (((screenW * 0.96f).toInt() - crop.offsetX) / crop.step).coerceIn(sx0 + 2, bw)
-                  val sy0 = (((screenH * 0.77f).toInt() - crop.offsetY) / crop.step).coerceIn(0, bh - 2)
-                  val sy1 = (((screenH * 0.92f).toInt() - crop.offsetY) / crop.step).coerceIn(sy0 + 2, bh)
+                  val sx1 = (((screenW * 0.97f).toInt() - crop.offsetX) / crop.step).coerceIn(sx0 + 2, bw)
+                  val sy0 = (((screenH * 0.74f).toInt() - crop.offsetY) / crop.step).coerceIn(0, bh - 2)
+                  val sy1 = (((screenH * 0.94f).toInt() - crop.offsetY) / crop.step).coerceIn(sy0 + 2, bh)
 
                   val w = sx1 - sx0
                   val h = sy1 - sy0
@@ -1955,16 +1955,19 @@ jobs:
                   return ButtonPos(false, 0f, 0f)
               }
 
+              /**
+               * Mở rộng vùng quét nút xanh lá Bán ngay cho màn hình dài 20:9
+               */
               private fun findGreenSellButtonOnCard(crop: CropResult): ButtonPos {
                   val bmp = crop.bmp
                   val bw = bmp.width
                   val bh = bmp.height
                   if (bw < 20 || bh < 20) return ButtonPos(false, 0f, 0f)
 
-                  val sx0 = (((screenW * 0.68f).toInt() - crop.offsetX) / crop.step).coerceIn(0, bw - 2)
-                  val sx1 = (((screenW * 0.83f).toInt() - crop.offsetX) / crop.step).coerceIn(sx0 + 2, bw)
-                  val sy0 = (((screenH * 0.77f).toInt() - crop.offsetY) / crop.step).coerceIn(0, bh - 2)
-                  val sy1 = (((screenH * 0.92f).toInt() - crop.offsetY) / crop.step).coerceIn(sy0 + 2, bh)
+                  val sx0 = (((screenW * 0.64f).toInt() - crop.offsetX) / crop.step).coerceIn(0, bw - 2)
+                  val sx1 = (((screenW * 0.90f).toInt() - crop.offsetX) / crop.step).coerceIn(sx0 + 2, bw)
+                  val sy0 = (((screenH * 0.74f).toInt() - crop.offsetY) / crop.step).coerceIn(0, bh - 2)
+                  val sy1 = (((screenH * 0.94f).toInt() - crop.offsetY) / crop.step).coerceIn(sy0 + 2, bh)
 
                   val w = sx1 - sx0
                   val h = sy1 - sy0
@@ -1983,14 +1986,14 @@ jobs:
                           val r = (p shr 16) and 0xFF
                           val g = (p shr 8) and 0xFF
                           val b = p and 0xFF
-                          if (g > 140 && g > r + 50 && g > b + 50) {
+                          if (g > 130 && g > r + 35 && g > b + 35) {
                               greenCnt++
                               sumX += (sx0 + x)
                               sumY += (sy0 + y)
                           }
                       }
                   }
-                  val minPx = if (crop.step == 1) 35 else 10
+                  val minPx = if (crop.step == 1) 28 else 8
                   if (greenCnt >= minPx) {
                       val cx = crop.offsetX + (sumX.toFloat() / greenCnt) * crop.step
                       val cy = crop.offsetY + (sumY.toFloat() / greenCnt) * crop.step
@@ -2038,16 +2041,19 @@ jobs:
                   }
               }
 
+              /**
+               * Chỉ soi VIỀN NGOÀI của vòng tròn cá (bỏ qua phần ruột ở giữa) -> không bao giờ nhầm màu thân cá thành cá hiếm
+               */
               private fun analyzeCircleColorOnCard(crop: CropResult): CircleColorStats {
                   val bmp = crop.bmp
                   val bw = bmp.width
                   val bh = bmp.height
                   if (bw < 20 || bh < 20) return CircleColorStats(false, 0, 0)
 
-                  val sx0 = (((screenW * 0.77f).toInt() - crop.offsetX) / crop.step).coerceIn(0, bw - 2)
-                  val sx1 = (((screenW * 0.92f).toInt() - crop.offsetX) / crop.step).coerceIn(sx0 + 2, bw)
-                  val sy0 = (((screenH * 0.17f).toInt() - crop.offsetY) / crop.step).coerceIn(0, bh - 2)
-                  val sy1 = (((screenH * 0.40f).toInt() - crop.offsetY) / crop.step).coerceIn(sy0 + 2, bh)
+                  val sx0 = (((screenW * 0.76f).toInt() - crop.offsetX) / crop.step).coerceIn(0, bw - 2)
+                  val sx1 = (((screenW * 0.93f).toInt() - crop.offsetX) / crop.step).coerceIn(sx0 + 2, bw)
+                  val sy0 = (((screenH * 0.16f).toInt() - crop.offsetY) / crop.step).coerceIn(0, bh - 2)
+                  val sy1 = (((screenH * 0.41f).toInt() - crop.offsetY) / crop.step).coerceIn(sy0 + 2, bh)
 
                   val w = sx1 - sx0
                   val h = sy1 - sy0
@@ -2056,12 +2062,21 @@ jobs:
                   val px = IntArray(w * h)
                   bmp.getPixels(px, 0, w, sx0, sy0, w, h)
 
+                  val halfW = (w / 2f).coerceAtLeast(1f)
+                  val halfH = (h / 2f).coerceAtLeast(1f)
                   var beigePx = 0
                   var rarePx = 0
 
                   for (y in 0 until h step 2) {
+                      val dy = (y - halfH) / halfH
+                      val dy2 = dy * dy
                       val rowOff = y * w
                       for (x in 0 until w step 2) {
+                          val dx = (x - halfW) / halfW
+                          val dist2 = dx * dx + dy2
+                          // Chỉ lấy dải viền ngoài (0.42..1.05), bỏ qua phần ruột giữa (nơi thân cá nằm)
+                          if (dist2 < 0.42f || dist2 > 1.05f) continue
+
                           val p = px[rowOff + x]
                           val r = (p shr 16) and 0xFF
                           val g = (p shr 8) and 0xFF
@@ -2069,12 +2084,12 @@ jobs:
 
                           if (r > 246 && g > 246 && b > 246) continue
 
-                          val isBeige = (r in 192..246 && g in 186..243 && b in 162..228 &&
-                              r >= b + 4 && (r - b) <= 44 && abs(r - g) <= 18)
+                          val isBeige = (r in 175..250 && g in 165..245 && b in 135..230 &&
+                              r >= b + 3 && (r - b) <= 58 && abs(r - g) <= 24)
 
-                          val isGreen = (g > r + 15 && g > b + 28)
-                          val isBlue = (b > r + 20 && g > r + 8)
-                          val isPurple = (r > g + 18 && b > g + 18)
+                          val isGreen = (g > r + 24 && g > b + 35)
+                          val isBlue = (b > r + 30 && g > r + 12)
+                          val isPurple = (r > g + 24 && b > g + 24)
 
                           if (isBeige) {
                               beigePx++
@@ -2084,8 +2099,7 @@ jobs:
                       }
                   }
 
-                  val minBeige = if (crop.step == 1) 20 else 8
-                  val isCommon = (beigePx >= minBeige && beigePx >= rarePx)
+                  val isCommon = (beigePx >= 6 && beigePx >= rarePx)
                   return CircleColorStats(isCommon, beigePx, rarePx)
               }
 
@@ -2242,17 +2256,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v148"
+                  val channelId = "fish_bot_v149"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v14.8 ClassicCore", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v14.9 SellFix", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v14.8 ClassicCore")
-                      .setContentText("Lõi bắt ! gốc ổn định • Bấm nút chuẩn nhịp • Bán/Bảo quản pixel")
+                      .setContentTitle("FishBot v14.9 SellFix")
+                      .setContentText("Lõi bắt ! gốc ổn định • Vá bán cá thường chuẩn 20:9")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(148, notif)
+                  startForeground(149, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -3101,10 +3115,10 @@ jobs:
 
                                           if (usePixelFastPath) {
                                               val cardCrop = grabCrop(
-                                                  (screenW * 0.67f).toInt(),
+                                                  (screenW * 0.62f).toInt(),
                                                   (screenH * 0.08f).toInt(),
-                                                  (screenW * 0.98f).toInt(),
-                                                  (screenH * 0.94f).toInt(),
+                                                  (screenW * 0.99f).toInt(),
+                                                  (screenH * 0.96f).toInt(),
                                                   step = 2,
                                                   waitMs = 60L
                                               )
@@ -3622,13 +3636,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v14.8 ClassicCore"
+                      text = "FishBot v14.9 SellFix"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Khôi phục nguyên lõi bắt ! gốc ổn định (không khóa nền trắng, giật mượt)\n• Căn chuẩn tốc độ bấm: chạm 40-55ms, chờ thẻ 220ms, đóng bảng 420ms, vung cần 1050ms\n• Bán cá nâu nhạt & Bảo quản rác bằng pixel siêu tốc, khóa nền thẻ chống nhầm nước biển."
+                      text = "• Vá dứt điểm lỗi Bán Thường: mở rộng vùng quét nút xanh lá cho màn 20:9\n• Chỉ soi viền ngoài vòng tròn cá -> không nhầm màu thân cá thành cá hiếm\n• Giữ nguyên 100% lõi bắt ! gốc & nhịp bấm chuẩn của v14.8."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 8, 0, 12)
@@ -3661,7 +3675,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v14.8"
+                      text = "▶ KHỞI ĐỘNG BOT v14.9"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -3746,8 +3760,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v14.8 ClassicCore
+      - name: Upload APK v14.9 SellFix
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v14.8-CLASSIC
+          name: PlayTogether-FishBot-v14.9-SELLFIX
           path: app/build/outputs/apk/debug/app-debug.apk
