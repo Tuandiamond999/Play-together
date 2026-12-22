@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v15.0 SellSure (ClassicCore + Guaranteed AutoSell)
+name: Build Play Together Fishing Bot v15.1 Final (ClassicCore + Overlay Exclusion)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v15.0 SellSure
+      - name: Generate Android Project v15.1 Final
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV150"
+          rootProject.name = "PlayTogetherBotV151"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 150
-                  versionName "15.0-SELLSURE"
+                  versionCode 151
+                  versionName "15.1-FINAL"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v15.0 SellSure</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v15.1 Final</string>
           </resources>
           EOF
 
@@ -1240,6 +1240,8 @@ jobs:
               @Volatile private var roiScreenY = 0
               @Volatile private var roiScreenW = 120
               @Volatile private var roiScreenH = 120
+              @Volatile private var reelExcludeRect = Rect(0, 0, 0, 0)
+              @Volatile private var castExcludeRect = Rect(0, 0, 0, 0)
 
               @Volatile private var isRunning = false
               private val botSessionId = AtomicLong(0L)
@@ -1472,7 +1474,7 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v15.0 SellSure sẵn sàng")
+                          addLog("v15.1 Final sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1580,7 +1582,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v15.0 SellSure sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v15.1 Final sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1593,13 +1595,29 @@ jobs:
               }
 
               private fun syncRoiRectFromView() {
-                  if (!::roiBox.isInitialized) return
-                  val loc = IntArray(2)
-                  roiBox.getLocationOnScreen(loc)
-                  roiScreenX = loc[0]
-                  roiScreenY = loc[1]
-                  roiScreenW = roiBox.width.coerceAtLeast(dp(roiSizeDp))
-                  roiScreenH = roiBox.height.coerceAtLeast(dp(roiSizeDp))
+                  if (::roiBox.isInitialized) {
+                      val loc = IntArray(2)
+                      roiBox.getLocationOnScreen(loc)
+                      roiScreenX = loc[0]
+                      roiScreenY = loc[1]
+                      roiScreenW = roiBox.width.coerceAtLeast(dp(roiSizeDp))
+                      roiScreenH = roiBox.height.coerceAtLeast(dp(roiSizeDp))
+                  }
+                  val pad = dp(6)
+                  if (::reelDot.isInitialized) {
+                      val loc = IntArray(2)
+                      reelDot.getLocationOnScreen(loc)
+                      val w = reelDot.width.coerceAtLeast(dp(38))
+                      val h = reelDot.height.coerceAtLeast(dp(38))
+                      reelExcludeRect = Rect(loc[0] - pad, loc[1] - pad, loc[0] + w + pad, loc[1] + h + pad)
+                  }
+                  if (::castDot.isInitialized) {
+                      val loc = IntArray(2)
+                      castDot.getLocationOnScreen(loc)
+                      val w = castDot.width.coerceAtLeast(dp(38))
+                      val h = castDot.height.coerceAtLeast(dp(38))
+                      castExcludeRect = Rect(loc[0] - pad, loc[1] - pad, loc[0] + w + pad, loc[1] + h + pad)
+                  }
               }
 
               private fun extractCropFromPlane(
@@ -1819,7 +1837,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV150",
+                      "FishBotV151",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1865,9 +1883,6 @@ jobs:
                   return extractCropFromHalfCache(sx0, sy0, sx1, sy1, st)
               }
 
-              /**
-               * Đo tỷ lệ nền sáng/trắng/kem (>215) trong khung thẻ cá -> không bị trượt do chữ trên thẻ
-               */
               private fun regionLightRatio(crop: CropResult, rx0: Float, ry0: Float, rx1: Float, ry1: Float): Float {
                   val bmp = crop.bmp
                   val bw = bmp.width
@@ -1931,12 +1946,16 @@ jobs:
                   val px = IntArray(w * h)
                   bmp.getPixels(px, 0, w, sx0, sy0, w, h)
 
+                  val exCast = castExcludeRect
                   var blueCnt = 0
                   var sumX = 0L
                   var sumY = 0L
                   for (y in 0 until h step 2) {
+                      val screenY = crop.offsetY + (sy0 + y) * crop.step
                       val rowOff = y * w
                       for (x in 0 until w step 2) {
+                          val screenX = crop.offsetX + (sx0 + x) * crop.step
+                          if (exCast.contains(screenX, screenY)) continue
                           val p = px[rowOff + x]
                           val r = (p shr 16) and 0xFF
                           val g = (p shr 8) and 0xFF
@@ -1975,12 +1994,17 @@ jobs:
                   val px = IntArray(w * h)
                   bmp.getPixels(px, 0, w, sx0, sy0, w, h)
 
+                  // Loại trừ hoàn toàn nút tròn GIẬT (màu xanh lá) để không nhận nhầm thành nút Bán ngay
+                  val exReel = reelExcludeRect
                   var greenCnt = 0
                   var sumX = 0L
                   var sumY = 0L
                   for (y in 0 until h step 2) {
+                      val screenY = crop.offsetY + (sy0 + y) * crop.step
                       val rowOff = y * w
                       for (x in 0 until w step 2) {
+                          val screenX = crop.offsetX + (sx0 + x) * crop.step
+                          if (exReel.contains(screenX, screenY)) continue
                           val p = px[rowOff + x]
                           val r = (p shr 16) and 0xFF
                           val g = (p shr 8) and 0xFF
@@ -2251,17 +2275,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v150"
+                  val channelId = "fish_bot_v151"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v15.0 SellSure", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v15.1 Final", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v15.0 SellSure")
-                      .setContentText("Lõi bắt ! gốc ổn định • Chắc chắn bấm bán cá thường")
+                      .setContentTitle("FishBot v15.1 Final")
+                      .setContentText("Lõi bắt ! gốc • Bán cá thường chuẩn • Chặn nhầm nút GIẬT/CÂU")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(150, notif)
+                  startForeground(151, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -2714,11 +2738,11 @@ jobs:
                               params.x = initialX + (event.rawX - touchX).toInt()
                               params.y = initialY + (event.rawY - touchY).toInt()
                               windowManager.updateViewLayout(view, params)
-                              if (view === roiBox) syncRoiRectFromView()
+                              if (view === roiBox || view === reelDot || view === castDot) syncRoiRectFromView()
                               true
                           }
                           MotionEvent.ACTION_UP -> {
-                              if (view === roiBox) syncRoiRectFromView()
+                              if (view === roiBox || view === reelDot || view === castDot) syncRoiRectFromView()
                               saveLayoutPrefs()
                               true
                           }
@@ -3162,9 +3186,9 @@ jobs:
                                                       }
                                                       if (blueStore.found) {
                                                           lastStoreX = blueStore.cx; lastStoreY = blueStore.cy; lastStoreValid = true
-                                                          storedLabel = if (!greenSell.found) "Rác -> Bảo quản" else "Bảo quản nhanh"
-                                                          addLog(if (!greenSell.found) "⚡ Rác -> Bảo quản" else "⚡ Bảo quản")
-                                                          updateStatus("⚡ Bảo quản")
+                                                          storedLabel = if (!greenSell.found) "Rác/Thư -> OK/Bảo quản" else "Bảo quản nhanh"
+                                                          addLog(if (!greenSell.found) "⚡ Rác/Thư -> OK/Bảo quản" else "⚡ Bảo quản")
+                                                          updateStatus("⚡ Bảo quản / OK")
                                                           tapPoint(blueStore.cx, blueStore.cy)
                                                           stored = true
                                                           break
@@ -3172,7 +3196,6 @@ jobs:
                                                   }
                                               }
 
-                                              // Luồng OCR dự phòng: CŨNG kiểm tra Bán ngay trước khi bấm Bảo quản
                                               if (nowCol - lastOcrFallbackMs >= 1200L) {
                                                   lastOcrFallbackMs = nowCol
                                                   val fbCrop = grabCrop(
@@ -3644,13 +3667,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v15.0 SellSure"
+                      text = "FishBot v15.1 Final"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Mở khóa nhận diện nền thẻ cá (hết lỗi trượt sang Bảo quản)\n• Bắt thẳng nút xanh lá Bán ngay + bọc lót cả luồng OCR dự phòng\n• Giữ nguyên 100% lõi bắt ! gốc & tốc độ bấm chuẩn của v14.8."
+                      text = "• Loại trừ vùng nút tròn GIẬT & CÂU khỏi bộ quét màu -> không bao giờ bấm nhầm thẻ Mảnh thư / Rác\n• Giữ nguyên 100% lõi bắt ! gốc, tốc độ bấm và logic bán cá thường của v15.0."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 8, 0, 12)
@@ -3683,7 +3706,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v15.0"
+                      text = "▶ KHỞI ĐỘNG BOT v15.1"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -3768,8 +3791,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v15.0 SellSure
+      - name: Upload APK v15.1 Final
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v15.0-SELLSURE
+          name: PlayTogether-FishBot-v15.1-FINAL
           path: app/build/outputs/apk/debug/app-debug.apk
