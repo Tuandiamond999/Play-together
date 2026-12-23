@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v16.3 Final (5Color+Shape ! + FastMenuOCR)
+name: Build Play Together Fishing Bot v16.4 FpsFix (v16.3 Core + Anti-FPS0)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v16.3 Final
+      - name: Generate Android Project v16.4 FpsFix
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV163"
+          rootProject.name = "PlayTogetherBotV164"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 163
-                  versionName "16.3-FINAL"
+                  versionCode 164
+                  versionName "16.4-FPSFIX"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v16.3 Final</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v16.4 FpsFix</string>
           </resources>
           EOF
 
@@ -240,13 +240,6 @@ jobs:
               val colorTag: String
           )
 
-          /**
-           * SmartMarkDetector v16.3 Final:
-           * 1. Nhận diện đúng hình khối thanh dọc đặc + 5 màu chuẩn Play Together (CAM, HONG, TIM, XANH, TRANG).
-           * 2. Mở trần kích thước cho dấu ! to (blobArea tới 1450, bh tới 62, bw tới 34).
-           * 3. Nới ngưỡng sáng & tương phản cho sương mù / cực quang tối màu.
-           * 4. Chặn bóng chat (hình ngang / nhiều màu chữ đen) và nền cát vàng lộ ra khi cá nhấp phao.
-           */
           class SmartMarkDetector {
               val gSize = 64
               private val area = gSize * gSize
@@ -1331,7 +1324,8 @@ jobs:
               private var ocrHelper: OcrHelper? = null
               private var vlmAgent: GeminiVisionAgent? = null
 
-              private val captureThread = HandlerThread("ZeroCopyCaptureThread", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
+              // Giữ mức ưu tiên DISPLAY để HyperOS không bóp/đóng băng luồng chụp màn hình
+              private val captureThread = HandlerThread("ZeroCopyCaptureThread", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
               private val captureHandler = Handler(captureThread.looper)
               private val botExecutor = Executors.newSingleThreadExecutor()
               private val ocrExecutor = Executors.newSingleThreadExecutor()
@@ -1369,6 +1363,7 @@ jobs:
               private val frameCounter = AtomicInteger(0)
               @Volatile private var lastCaptureMs = 0L
               @Volatile private var currentFps = 0
+              @Volatile private var zeroFpsSec = 0
               @Volatile private var projectionAlive = false
               @Volatile private var lastUiStatusMs = 0L
 
@@ -1505,6 +1500,22 @@ jobs:
                           }
                       }
 
+                      // Tự hồi sinh ImageReader nếu bị kẹt FPS=0 liên tiếp 3 giây khi đang câu
+                      if (isRunning && projectionAlive) {
+                          if (currentFps == 0) {
+                              zeroFpsSec++
+                              if (zeroFpsSec >= 3) {
+                                  zeroFpsSec = 0
+                                  addLog("FPS=0 3s -> tự hồi sinh luồng chụp")
+                                  initOrResizeDisplay(forceRecreate = true)
+                              }
+                          } else {
+                              zeroFpsSec = 0
+                          }
+                      } else {
+                          zeroFpsSec = 0
+                      }
+
                       if (prevChargingState != null && prevChargingState != isCharging) {
                           markDetector.reset()
                           addLog(if (isCharging) "Cắm sạc -> reset nền" else "Rút sạc -> reset nền")
@@ -1610,7 +1621,7 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v16.3 Final sẵn sàng")
+                          addLog("v16.4 FpsFix sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1718,7 +1729,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v16.3 Final sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v16.4 FpsFix sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1969,7 +1980,8 @@ jobs:
                   val h = metrics.heightPixels
                   val dpi = metrics.densityDpi
 
-                  if (!forceRecreate && virtualDisplay != null && w == screenW && h == screenH) return
+                  val sameSize = (w == screenW && h == screenH)
+                  if (!forceRecreate && virtualDisplay != null && sameSize) return
 
                   screenW = w
                   screenH = h
@@ -1979,14 +1991,31 @@ jobs:
                   val oldReader = imageReader
                   imageReader = newReader
 
-                  virtualDisplay?.release()
-                  virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV163",
-                      screenW, screenH, densityDpi,
-                      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                      newReader.surface, null, captureHandler
-                  )
-                  projectionAlive = virtualDisplay != null
+                  val vd = virtualDisplay
+                  if (vd != null) {
+                      try {
+                          if (!sameSize) vd.resize(screenW, screenH, densityDpi)
+                          vd.setSurface(newReader.surface)
+                          projectionAlive = true
+                      } catch (_: Exception) {
+                          vd.release()
+                          virtualDisplay = mediaProjection?.createVirtualDisplay(
+                              "FishBotV164",
+                              screenW, screenH, densityDpi,
+                              DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                              newReader.surface, null, captureHandler
+                          )
+                          projectionAlive = virtualDisplay != null
+                      }
+                  } else {
+                      virtualDisplay = mediaProjection?.createVirtualDisplay(
+                          "FishBotV164",
+                          screenW, screenH, densityDpi,
+                          DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                          newReader.surface, null, captureHandler
+                      )
+                      projectionAlive = virtualDisplay != null
+                  }
                   oldReader?.close()
               }
 
@@ -2456,17 +2485,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v163"
+                  val channelId = "fish_bot_v164"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v16.3 Final", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v16.4 FpsFix", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v16.3 Final")
-                      .setContentText("Lõi 5 màu + hình khối ! • Chặn tuyết & bóng chat • OCR nét")
+                      .setContentTitle("FishBot v16.4 FpsFix")
+                      .setContentText("Lõi 5 màu + chống treo FPS:0 tự hồi sinh • OCR nét")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(163, notif)
+                  startForeground(164, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -2575,6 +2604,7 @@ jobs:
                               return@setOnClickListener
                           }
                           isRunning = !isRunning
+                          zeroFpsSec = 0
                           text = if (isRunning) "⏹ DỪNG" else "▶ BẮT ĐẦU"
                           setMarkersTouchable(!isRunning)
                           if (isRunning) {
@@ -2587,8 +2617,8 @@ jobs:
                               syncRoiRectFromView()
                               val mySession = botSessionId.incrementAndGet()
                               val wTag = if (antiWaveStrict) "Lọc=BẬT" else "Lọc=TẮT"
-                              addLog("Bắt đầu v16.3 (Ng:$aiThresholdPct% $wTag ${sellModeLabel()})")
-                              persistStats("Đang câu v16.3 (Ng:$aiThresholdPct% ${sellModeLabel()})")
+                              addLog("Bắt đầu v16.4 (Ng:$aiThresholdPct% $wTag ${sellModeLabel()})")
+                              persistStats("Đang câu v16.4 (Ng:$aiThresholdPct% ${sellModeLabel()})")
                               startBotLoop(mySession)
                           } else {
                               botSessionId.incrementAndGet()
@@ -3873,13 +3903,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v16.3 Final"
+                      text = "FishBot v16.4 FpsFix"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Lõi nhận diện hình khối + 5 màu dấu ! (CAM/HỒNG/TÍM/XANH/TRẮNG), chống tuyết rơi & bóng chat, hỗ trợ cực quang/sương mù & dấu ! to\n• Đưa OCR menu về độ nét chuẩn (step=2) -> hết lỗi chờ 36s\n• Giữ nguyên 100% logic bán cá, OCR Xác nhận/OK, tự tắt dịch vụ ở 15% pin."
+                      text = "• Khắc phục triệt để lỗi đứng FPS:0 (ưu tiên luồng chụp DISPLAY + tự hồi sinh ImageReader sau 3 giây)\n• Giữ nguyên 100% lõi 5 màu + hình khối !, chống tuyết/bóng chat/cát vàng, hỗ trợ cực quang/sương mù, OCR Xác nhận/OK & tự tắt 15% pin."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 8, 0, 12)
@@ -3912,7 +3942,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v16.3"
+                      text = "▶ KHỞI ĐỘNG BOT v16.4"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -3997,8 +4027,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v16.3 Final
+      - name: Upload APK v16.4 FpsFix
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v16.3-FINAL
+          name: PlayTogether-FishBot-v16.4-FPSFIX
           path: app/build/outputs/apk/debug/app-debug.apk
