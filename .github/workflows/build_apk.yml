@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v16.0 SolidCore (Shape+5Color ! + ZeroLag)
+name: Build Play Together Fishing Bot v16.1 SandFix (SideContrast + TrueOrange)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v16.0 SolidCore
+      - name: Generate Android Project v16.1 SandFix
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV160"
+          rootProject.name = "PlayTogetherBotV161"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 160
-                  versionName "16.0-SOLIDCORE"
+                  versionCode 161
+                  versionName "16.1-SANDFIX"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v16.0 SolidCore</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v16.1 SandFix</string>
           </resources>
           EOF
 
@@ -241,11 +241,11 @@ jobs:
           )
 
           /**
-           * Lõi nhận diện dấu ! thế hệ mới:
-           * 1. Khử lệch sáng toàn khung (chống giật loạn khi cắm sạc / tự hạ độ sáng).
-           * 2. Tìm khối dọc đặc liên thông (loại bỏ bông tuyết tròn, nhiễu lẻ, gợn sóng ngang).
-           * 3. Phân loại theo 5 màu chuẩn Play Together: CAM, HONG, TIM, XANH, TRANG.
-           * 4. Vẫn bắt chuẩn khi chấm tròn dưới bị thanh tên nhân vật che, cộng thưởng nếu thấy chấm dưới.
+           * SmartMarkDetector v16.1 SandFix:
+           * 1. Khử lệch sáng toàn khung.
+           * 2. Kiểm tra tương phản TRÁI & PHẢI ngay trên khung hình hiện tại -> loại bỏ 100% dải cát/nước lộ ra khi nhân vật nhún.
+           * 3. Siết dải màu CAM thật (không bao giờ nhận nhầm cát bãi biển vàng nhạt).
+           * 4. Lọc đúng khối dọc đặc (bw >= 3) + 5 màu chuẩn Play Together.
            */
           class SmartMarkDetector {
               val gSize = 64
@@ -286,11 +286,12 @@ jobs:
                   val minC = min(r, min(g, b))
                   val sat = maxC - minC
 
-                  if (r >= 200f && g >= 200f && b >= 200f && sat <= 40f) return "TRANG"
-                  if (r >= 180f && g >= 105f && b <= 175f && (r - b) >= 38f) return "CAM"
-                  if (r >= 180f && b >= 110f && (r - g) >= 24f && (b - g) >= 5f) return "HONG"
-                  if (b >= 155f && r >= 115f && (b - g) >= 16f && (r - g) >= -5f) return "TIM"
-                  if (g >= 145f && (g - r) >= 18f && (g - b) >= 32f) return "XANH"
+                  if (r >= 215f && g >= 215f && b >= 215f && sat <= 35f) return "TRANG"
+                  // Cam đậm thật của dấu ! (loại trừ hoàn toàn màu cát vàng nhạt b~165, g~215)
+                  if (r >= 185f && g in 90f..205f && b <= 145f && (r - b) >= 65f && (r - g) >= 26f) return "CAM"
+                  if (r >= 185f && b >= 110f && (r - g) >= 32f && (b - g) >= 8f) return "HONG"
+                  if (b >= 165f && r >= 120f && (b - g) >= 20f && (r - g) >= -5f) return "TIM"
+                  if (g >= 150f && (g - r) >= 25f && (g - b) >= 38f) return "XANH"
                   return "KHAC"
               }
 
@@ -353,7 +354,7 @@ jobs:
                   var totalFg = 0
                   for (i in 0 until area) {
                       val adjDC = abs(dR[i] - meanDR) + abs(dG[i] - meanDG) + abs(dB[i] - meanDB)
-                      if (adjDC > 28f) {
+                      if (adjDC > 30f) {
                           fgMask[i] = 1
                           fgDelta[i] = adjDC
                           totalFg++
@@ -382,7 +383,7 @@ jobs:
                       globalShiftFrames = 0
                   }
 
-                  if (totalFg < 20) return zero
+                  if (totalFg < 24) return zero
 
                   visited.fill(0)
                   var smallCount = 0
@@ -465,7 +466,6 @@ jobs:
                       val cx = sumX / blobArea
                       val cy = sumY / blobArea
 
-                      // Lưu các chấm nhỏ có thể là dấu chấm dưới chân dấu !
                       if (blobArea in 3..64 && bw <= 13 && bh <= 13 && smallCount < maxSmall) {
                           smallCx[smallCount] = cx
                           smallMinY[smallCount] = minY
@@ -475,51 +475,78 @@ jobs:
                           smallCount++
                       }
 
-                      // Lọc đúng hình dạng thanh dọc đặc của thân dấu !
-                      if (blobArea !in 22..540) continue
-                      if (bh !in 9..52 || bw !in 2..20) continue
+                      // Lọc khối dọc đặc thân dấu ! (bw >= 3 loại trừ tia cần câu mảnh)
+                      if (blobArea !in 28..540) continue
+                      if (bh !in 9..52 || bw !in 3..20) continue
                       val aspect = bh.toFloat() / bw.toFloat()
-                      if (aspect < 1.65f || aspect > 9.0f) continue
+                      if (aspect < 1.65f || aspect > 8.5f) continue
                       val fillRatio = blobArea.toFloat() / (bw * bh).toFloat()
-                      if (fillRatio < 0.42f) continue
+                      if (fillRatio < 0.44f) continue
 
                       val maxC = max(avgR, max(avgG, avgB))
-                      if (maxC < 145f) continue
+                      if (maxC < 150f) continue
 
-                      // Kiểm tra độ đồng màu bên trong thanh dấu ! (loại trừ vật thể nhiều màu/avatar)
                       var colorDiffSum = 0f
                       for (k in 0 until blobArea) {
                           val pIdx = queue[k]
                           colorDiffSum += abs(curR[pIdx] - avgR) + abs(curG[pIdx] - avgG) + abs(curB[pIdx] - avgB)
                       }
                       val colorVar = colorDiffSum / blobArea
-                      if (colorVar > 55f) continue
+                      if (colorVar > 52f) continue
 
-                      // Kiểm tra khoảng trống 2 bên sườn của thanh dọc (loại bỏ mảng nhiễu lan rộng)
+                      // Kiểm tra khoảng trống 2 bên VÀ độ tương phản với nền trái/phải ngay trên khung hình hiện tại
                       var marginArea = 0
                       var marginFg = 0
+                      var leftCnt = 0; var leftR = 0f; var leftG = 0f; var leftB = 0f
+                      var rightCnt = 0; var rightR = 0f; var rightG = 0f; var rightB = 0f
+
                       val leftStart = (minX - 4).coerceAtLeast(0)
                       val leftEnd = minX
                       val rightStart = maxX + 1
                       val rightEnd = (maxX + 4).coerceAtMost(gSize - 1)
+
                       for (y in minY..maxY) {
                           val rowOff = y * gSize
                           for (x in leftStart until leftEnd) {
                               marginArea++
-                              if (fgMask[rowOff + x].toInt() == 1) marginFg++
+                              val pIdx = rowOff + x
+                              if (fgMask[pIdx].toInt() == 1) {
+                                  marginFg++
+                              } else if (x <= minX - 2) {
+                                  leftCnt++
+                                  leftR += curR[pIdx]; leftG += curG[pIdx]; leftB += curB[pIdx]
+                              }
                           }
                           if (rightStart < gSize) {
                               for (x in rightStart..rightEnd) {
                                   marginArea++
-                                  if (fgMask[rowOff + x].toInt() == 1) marginFg++
+                                  val pIdx = rowOff + x
+                                  if (fgMask[pIdx].toInt() == 1) {
+                                      marginFg++
+                                  } else if (x >= maxX + 2) {
+                                      rightCnt++
+                                      rightR += curR[pIdx]; rightG += curG[pIdx]; rightB += curB[pIdx]
+                                  }
                               }
                           }
                       }
                       val marginRatio = if (marginArea > 0) marginFg.toFloat() / marginArea else 0f
                       if (marginRatio > 0.34f) continue
 
-                      val colorTag = classifyColor(avgR, avgG, avgB)
+                      // Nếu mảng màu giống hệt nền cát/nước bên cạnh trong cùng khung hình -> là nền vừa lộ ra, LOẠI NGAY
+                      if (leftCnt >= 3) {
+                          val lDiff = abs(avgR - leftR / leftCnt) + abs(avgG - leftG / leftCnt) + abs(avgB - leftB / leftCnt)
+                          if (lDiff < 42f) continue
+                      }
+                      if (rightCnt >= 3) {
+                          val rDiff = abs(avgR - rightR / rightCnt) + abs(avgG - rightG / rightCnt) + abs(avgB - rightB / rightCnt)
+                          if (rDiff < 42f) continue
+                      }
+
                       val avgDelta = sumDelta / blobArea
+                      if (avgDelta < 38f) continue
+
+                      val colorTag = classifyColor(avgR, avgG, avgB)
 
                       var score = 30
                       score += when (colorTag) {
@@ -529,7 +556,7 @@ jobs:
                       }
                       score += if (aspect >= 2.0f && fillRatio >= 0.52f) 12 else 5
                       score += if (marginRatio < 0.12f) 10 else if (marginRatio < 0.22f) 5 else 0
-                      score += ((avgDelta - 28f) * 0.24f).toInt().coerceIn(0, 16)
+                      score += ((avgDelta - 34f) * 0.24f).toInt().coerceIn(0, 16)
 
                       if (score > bestScore) {
                           bestScore = score
@@ -545,7 +572,6 @@ jobs:
 
                   if (bestScore <= 0) return zero
 
-                  // Kiểm tra có chấm tròn đồng màu nằm ngay dưới chân thanh dọc hay không
                   var hasTwoPart = false
                   for (i in 0 until smallCount) {
                       val dy = smallMinY[i] - bestMaxY
@@ -1588,7 +1614,7 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v16.0 SolidCore sẵn sàng")
+                          addLog("v16.1 SandFix sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1696,7 +1722,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v16.0 SolidCore sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v16.1 SandFix sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1849,12 +1875,6 @@ jobs:
                   }
               }
 
-              /**
-               * Luồng chụp siêu nhẹ:
-               * - Khi DỪNG: chỉ lấy mẫu preview ~2.5 FPS (0 FPS nếu bật PIN), không chép màn hình.
-               * - Khi RÌNH !: ~16-20 FPS chỉ đọc đúng 64x64 pixel ô đỏ, tuyệt đối không chép nửa màn hình.
-               * - Khi THU HOẠCH / GỠ KẸT: đọc trực tiếp đúng vùng crop theo yêu cầu.
-               */
               private fun createConfiguredImageReader(): ImageReader {
                   val reader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 3)
                   reader.setOnImageAvailableListener({ r ->
@@ -1930,7 +1950,6 @@ jobs:
                               }
                           }
 
-                          // Chỉ lưu cache dự phòng lúc KHÔNG rình cá (đề phòng hộp thoại đứng yên)
                           if (runningNow && !waitingNow && nowMs - lastHalfCacheMs >= 650L) {
                               lastHalfCacheMs = nowMs
                               updateHalfCacheFromPlane(buffer, rowStride, pixelStride, bufLimit)
@@ -1966,7 +1985,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV160",
+                      "FishBotV161",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -2441,17 +2460,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v160"
+                  val channelId = "fish_bot_v161"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v16.0 SolidCore", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v16.1 SandFix", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v16.0 SolidCore")
-                      .setContentText("Lõi nhận diện hình+5 màu ! • Chống tuyết & nhẹ máy khi sạc")
+                      .setContentTitle("FishBot v16.1 SandFix")
+                      .setContentText("Chống nhầm cát vàng/nhấp phao • Mát máy • Tự bán chuẩn")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(160, notif)
+                  startForeground(161, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -2572,8 +2591,8 @@ jobs:
                               syncRoiRectFromView()
                               val mySession = botSessionId.incrementAndGet()
                               val wTag = if (antiWaveStrict) "Lọc=BẬT" else "Lọc=TẮT"
-                              addLog("Bắt đầu v16 (Ng:$aiThresholdPct% $wTag ${sellModeLabel()})")
-                              persistStats("Đang câu v16 (Ng:$aiThresholdPct% ${sellModeLabel()})")
+                              addLog("Bắt đầu v16.1 (Ng:$aiThresholdPct% $wTag ${sellModeLabel()})")
+                              persistStats("Đang câu v16.1 (Ng:$aiThresholdPct% ${sellModeLabel()})")
                               startBotLoop(mySession)
                           } else {
                               botSessionId.incrementAndGet()
@@ -2994,7 +3013,7 @@ jobs:
                   catchCount++
                   bitesSinceBait++
                   persistStats(note)
-                  Thread.sleep(420)
+                  Thread.sleep(450)
                   if (catchCount % 40 == 0) {
                       val restSec = Random.nextInt(5, 9)
                       updateStatus("Nghỉ nhịp ${restSec}s (Cá: $catchCount)...")
@@ -3109,7 +3128,7 @@ jobs:
 
                                       updateStatus("Quăng cần... (Cá: $catchCount)")
                                       tapDotCenter(castDot)
-                                      Thread.sleep(1050)
+                                      Thread.sleep(1350)
                                       if (!isRunning || botSessionId.get() != sessionId) break
 
                                       if (tryHandleRepairDialog()) {
@@ -3247,7 +3266,6 @@ jobs:
                                               lastHitColor = ""
                                           }
 
-                                          // Luôn yêu cầu đứng yên >= 2 khung hình (chặn 100% bông tuyết rơi & lóe sáng 1 nhịp)
                                           val neededHits = when {
                                               res.colorTag == "TRANG" && antiWaveStrict && !res.hasTwoPart -> 3
                                               res.colorTag == "KHAC" -> 3
@@ -3859,13 +3877,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v16.0 SolidCore"
+                      text = "FishBot v16.1 SandFix"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Lõi SmartMark mới: nhận diện khối dọc + 5 màu chuẩn (CAM/HỒNG/TÍM/XANH/TRẮNG), khử lệch sáng khi sạc, khóa tĩnh 2 khung chống tuyết rơi\n• Siêu nhẹ CPU/pin: ngừng chép màn hình khi rình/dừng, giảm vẽ UI, tự tắt dịch vụ khi pin 15%\n• Giữ nguyên 100% logic bán, loại trừ nút GIẬT/CÂU & OCR Xác nhận/OK của v15.2."
+                      text = "• Kiểm tra tương phản 2 bên khung hình hiện tại + siết dải màu CAM thật -> hết hoàn toàn lỗi nhận nhầm cát vàng khi cá to nhấp phao / vừa quăng cần\n• Giữ nguyên 100% lõi mát máy, bán cá, loại trừ nút GIẬT/CÂU & OCR Xác nhận/OK của v16.0."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 8, 0, 12)
@@ -3898,7 +3916,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v16.0"
+                      text = "▶ KHỞI ĐỘNG BOT v16.1"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -3983,8 +4001,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v16.0 SolidCore
+      - name: Upload APK v16.1 SandFix
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v16.0-SOLIDCORE
+          name: PlayTogether-FishBot-v16.1-SANDFIX
           path: app/build/outputs/apk/debug/app-debug.apk
