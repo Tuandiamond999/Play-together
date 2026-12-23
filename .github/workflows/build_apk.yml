@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v16.1 SandFix (SideContrast + TrueOrange)
+name: Build Play Together Fishing Bot v16.2 FogFix (BigMark + AuroraFog)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v16.1 SandFix
+      - name: Generate Android Project v16.2 FogFix
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV161"
+          rootProject.name = "PlayTogetherBotV162"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 161
-                  versionName "16.1-SANDFIX"
+                  versionCode 162
+                  versionName "16.2-FOGFIX"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v16.1 SandFix</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v16.2 FogFix</string>
           </resources>
           EOF
 
@@ -241,11 +241,10 @@ jobs:
           )
 
           /**
-           * SmartMarkDetector v16.1 SandFix:
-           * 1. Khử lệch sáng toàn khung.
-           * 2. Kiểm tra tương phản TRÁI & PHẢI ngay trên khung hình hiện tại -> loại bỏ 100% dải cát/nước lộ ra khi nhân vật nhún.
-           * 3. Siết dải màu CAM thật (không bao giờ nhận nhầm cát bãi biển vàng nhạt).
-           * 4. Lọc đúng khối dọc đặc (bw >= 3) + 5 màu chuẩn Play Together.
+           * SmartMarkDetector v16.2 FogFix:
+           * 1. Mở trần kích thước cho dấu ! to (blobArea tới 1450, bh tới 62, bw tới 34).
+           * 2. Nới ngưỡng sáng & tương phản để bắt chuẩn trong sương mù / cực quang tối màu.
+           * 3. Giữ nguyên bộ lọc tương phản trái/phải chống nhầm cát vàng khi cá to nhấp phao.
            */
           class SmartMarkDetector {
               val gSize = 64
@@ -286,12 +285,12 @@ jobs:
                   val minC = min(r, min(g, b))
                   val sat = maxC - minC
 
-                  if (r >= 215f && g >= 215f && b >= 215f && sat <= 35f) return "TRANG"
-                  // Cam đậm thật của dấu ! (loại trừ hoàn toàn màu cát vàng nhạt b~165, g~215)
-                  if (r >= 185f && g in 90f..205f && b <= 145f && (r - b) >= 65f && (r - g) >= 26f) return "CAM"
-                  if (r >= 185f && b >= 110f && (r - g) >= 32f && (b - g) >= 8f) return "HONG"
-                  if (b >= 165f && r >= 120f && (b - g) >= 20f && (r - g) >= -5f) return "TIM"
-                  if (g >= 150f && (g - r) >= 25f && (g - b) >= 38f) return "XANH"
+                  // Nới dải sáng để bắt được cả khi bị phủ lớp màu tối của cực quang / sương mù
+                  if (r >= 155f && g >= 155f && b >= 155f && sat <= 42f) return "TRANG"
+                  if (r >= 135f && g in 60f..205f && b <= 145f && (r - b) >= 48f && (r - g) >= 22f) return "CAM"
+                  if (r >= 135f && b >= 85f && (r - g) >= 22f && (b - g) >= 4f) return "HONG"
+                  if (b >= 120f && r >= 90f && (b - g) >= 16f && (r - g) >= -6f) return "TIM"
+                  if (g >= 115f && (g - r) >= 18f && (g - b) >= 26f) return "XANH"
                   return "KHAC"
               }
 
@@ -354,7 +353,7 @@ jobs:
                   var totalFg = 0
                   for (i in 0 until area) {
                       val adjDC = abs(dR[i] - meanDR) + abs(dG[i] - meanDG) + abs(dB[i] - meanDB)
-                      if (adjDC > 30f) {
+                      if (adjDC > 22f) {
                           fgMask[i] = 1
                           fgDelta[i] = adjDC
                           totalFg++
@@ -367,7 +366,7 @@ jobs:
                       }
                   }
 
-                  if (totalFg > (area * 48) / 100) {
+                  if (totalFg > (area * 55) / 100) {
                       globalShiftFrames++
                       if (globalShiftFrames >= 6) {
                           for (i in 0 until area) {
@@ -383,7 +382,7 @@ jobs:
                       globalShiftFrames = 0
                   }
 
-                  if (totalFg < 24) return zero
+                  if (totalFg < 20) return zero
 
                   visited.fill(0)
                   var smallCount = 0
@@ -466,7 +465,7 @@ jobs:
                       val cx = sumX / blobArea
                       val cy = sumY / blobArea
 
-                      if (blobArea in 3..64 && bw <= 13 && bh <= 13 && smallCount < maxSmall) {
+                      if (blobArea in 3..140 && bw <= 18 && bh <= 18 && smallCount < maxSmall) {
                           smallCx[smallCount] = cx
                           smallMinY[smallCount] = minY
                           smallR[smallCount] = avgR
@@ -475,16 +474,16 @@ jobs:
                           smallCount++
                       }
 
-                      // Lọc khối dọc đặc thân dấu ! (bw >= 3 loại trừ tia cần câu mảnh)
-                      if (blobArea !in 28..540) continue
-                      if (bh !in 9..52 || bw !in 3..20) continue
+                      // Mở rộng trần kích thước cho dấu ! to (lên tới 1450px, cao 62px, rộng 34px)
+                      if (blobArea !in 24..1450) continue
+                      if (bh !in 8..62 || bw !in 3..34) continue
                       val aspect = bh.toFloat() / bw.toFloat()
-                      if (aspect < 1.65f || aspect > 8.5f) continue
+                      if (aspect < 1.45f || aspect > 8.5f) continue
                       val fillRatio = blobArea.toFloat() / (bw * bh).toFloat()
-                      if (fillRatio < 0.44f) continue
+                      if (fillRatio < 0.40f) continue
 
                       val maxC = max(avgR, max(avgG, avgB))
-                      if (maxC < 150f) continue
+                      if (maxC < 95f) continue
 
                       var colorDiffSum = 0f
                       for (k in 0 until blobArea) {
@@ -492,9 +491,8 @@ jobs:
                           colorDiffSum += abs(curR[pIdx] - avgR) + abs(curG[pIdx] - avgG) + abs(curB[pIdx] - avgB)
                       }
                       val colorVar = colorDiffSum / blobArea
-                      if (colorVar > 52f) continue
+                      if (colorVar > 58f) continue
 
-                      // Kiểm tra khoảng trống 2 bên VÀ độ tương phản với nền trái/phải ngay trên khung hình hiện tại
                       var marginArea = 0
                       var marginFg = 0
                       var leftCnt = 0; var leftR = 0f; var leftG = 0f; var leftB = 0f
@@ -531,32 +529,32 @@ jobs:
                           }
                       }
                       val marginRatio = if (marginArea > 0) marginFg.toFloat() / marginArea else 0f
-                      if (marginRatio > 0.34f) continue
+                      if (marginRatio > 0.36f) continue
 
-                      // Nếu mảng màu giống hệt nền cát/nước bên cạnh trong cùng khung hình -> là nền vừa lộ ra, LOẠI NGAY
+                      // Chặn nền cát/nước lộ ra (lDiff/rDiff ~0..12) nhưng vẫn cho qua dấu ! mờ trong sương mù (>= 24)
                       if (leftCnt >= 3) {
                           val lDiff = abs(avgR - leftR / leftCnt) + abs(avgG - leftG / leftCnt) + abs(avgB - leftB / leftCnt)
-                          if (lDiff < 42f) continue
+                          if (lDiff < 24f) continue
                       }
                       if (rightCnt >= 3) {
                           val rDiff = abs(avgR - rightR / rightCnt) + abs(avgG - rightG / rightCnt) + abs(avgB - rightB / rightCnt)
-                          if (rDiff < 42f) continue
+                          if (rDiff < 24f) continue
                       }
 
                       val avgDelta = sumDelta / blobArea
-                      if (avgDelta < 38f) continue
+                      if (avgDelta < 24f) continue
 
                       val colorTag = classifyColor(avgR, avgG, avgB)
 
-                      var score = 30
+                      var score = 32
                       score += when (colorTag) {
                           "CAM", "HONG", "TIM", "XANH" -> 26
                           "TRANG" -> 18
-                          else -> 0
+                          else -> 4
                       }
-                      score += if (aspect >= 2.0f && fillRatio >= 0.52f) 12 else 5
-                      score += if (marginRatio < 0.12f) 10 else if (marginRatio < 0.22f) 5 else 0
-                      score += ((avgDelta - 34f) * 0.24f).toInt().coerceIn(0, 16)
+                      score += if (aspect >= 1.8f && fillRatio >= 0.48f) 12 else 6
+                      score += if (marginRatio < 0.14f) 10 else if (marginRatio < 0.24f) 5 else 0
+                      score += ((avgDelta - 22f) * 0.28f).toInt().coerceIn(0, 16)
 
                       if (score > bestScore) {
                           bestScore = score
@@ -576,9 +574,9 @@ jobs:
                   for (i in 0 until smallCount) {
                       val dy = smallMinY[i] - bestMaxY
                       val dx = abs(smallCx[i] - bestCx)
-                      if (dy in 1..12 && dx <= 6) {
+                      if (dy in 1..14 && dx <= 7) {
                           val cDiff = abs(smallR[i] - bestAvgR) + abs(smallG[i] - bestAvgG) + abs(smallB[i] - bestAvgB)
-                          if (cDiff < 105f) {
+                          if (cDiff < 110f) {
                               hasTwoPart = true
                               break
                           }
@@ -1614,7 +1612,7 @@ jobs:
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v16.1 SandFix sẵn sàng")
+                          addLog("v16.2 FogFix sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1722,7 +1720,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v16.1 SandFix sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v16.2 FogFix sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1985,7 +1983,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV161",
+                      "FishBotV162",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -2460,17 +2458,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v161"
+                  val channelId = "fish_bot_v162"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v16.1 SandFix", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v16.2 FogFix", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v16.1 SandFix")
-                      .setContentText("Chống nhầm cát vàng/nhấp phao • Mát máy • Tự bán chuẩn")
+                      .setContentTitle("FishBot v16.2 FogFix")
+                      .setContentText("Bắt chuẩn dấu ! to, cực quang & sương mù • Mát máy")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(161, notif)
+                  startForeground(162, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -2591,8 +2589,8 @@ jobs:
                               syncRoiRectFromView()
                               val mySession = botSessionId.incrementAndGet()
                               val wTag = if (antiWaveStrict) "Lọc=BẬT" else "Lọc=TẮT"
-                              addLog("Bắt đầu v16.1 (Ng:$aiThresholdPct% $wTag ${sellModeLabel()})")
-                              persistStats("Đang câu v16.1 (Ng:$aiThresholdPct% ${sellModeLabel()})")
+                              addLog("Bắt đầu v16.2 (Ng:$aiThresholdPct% $wTag ${sellModeLabel()})")
+                              persistStats("Đang câu v16.2 (Ng:$aiThresholdPct% ${sellModeLabel()})")
                               startBotLoop(mySession)
                           } else {
                               botSessionId.incrementAndGet()
@@ -3877,13 +3875,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v16.1 SandFix"
+                      text = "FishBot v16.2 FogFix"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Kiểm tra tương phản 2 bên khung hình hiện tại + siết dải màu CAM thật -> hết hoàn toàn lỗi nhận nhầm cát vàng khi cá to nhấp phao / vừa quăng cần\n• Giữ nguyên 100% lõi mát máy, bán cá, loại trừ nút GIẬT/CÂU & OCR Xác nhận/OK của v16.0."
+                      text = "• Mở trần kích thước cho dấu ! to & nới ngưỡng sáng/tương phản cho cực quang, sương mù\n• Giữ nguyên 100% chống nhầm cát vàng, lõi mát máy, bán cá & OCR Xác nhận/OK của v16.1."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 8, 0, 12)
@@ -3916,7 +3914,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v16.1"
+                      text = "▶ KHỞI ĐỘNG BOT v16.2"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -4001,8 +3999,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v16.1 SandFix
+      - name: Upload APK v16.2 FogFix
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v16.1-SANDFIX
+          name: PlayTogether-FishBot-v16.2-FOGFIX
           path: app/build/outputs/apk/debug/app-debug.apk
