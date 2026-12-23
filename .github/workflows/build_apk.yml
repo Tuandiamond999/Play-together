@@ -1,4 +1,4 @@
-name: Build Play Together Fishing Bot v16.2 FogFix (BigMark + AuroraFog)
+name: Build Play Together Fishing Bot v15.3 Stable (v15.2 Core + Safe Battery Stop)
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: Generate Android Project v16.2 FogFix
+      - name: Generate Android Project v15.3 Stable
         run: |
           mkdir -p app/src/main/java/com/fishing/bot
           mkdir -p app/src/main/res/xml
@@ -83,7 +83,7 @@ jobs:
                   maven { url 'https://maven.aliyun.com/repository/public' }
               }
           }
-          rootProject.name = "PlayTogetherBotV162"
+          rootProject.name = "PlayTogetherBotV153"
           include ':app'
           EOF
 
@@ -114,8 +114,8 @@ jobs:
                   applicationId "com.fishing.bot.pro"
                   minSdk 26
                   targetSdk 34
-                  versionCode 162
-                  versionName "16.2-FOGFIX"
+                  versionCode 153
+                  versionName "15.3-STABLE"
                   ndk {
                       abiFilters "arm64-v8a"
                   }
@@ -165,7 +165,7 @@ jobs:
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">FishBot Pro</string>
-              <string name="accessibility_desc">Tự động câu cá Play Together v16.2 FogFix</string>
+              <string name="accessibility_desc">Tự động câu cá Play Together v15.3 Stable</string>
           </resources>
           EOF
 
@@ -225,50 +225,27 @@ jobs:
           </manifest>
           EOF
 
-          cat << 'EOF' > app/src/main/java/com/fishing/bot/SmartMarkDetector.kt
+          cat << 'EOF' > app/src/main/java/com/fishing/bot/TwoPartMarkDetector.kt
           package com.fishing.bot
 
           import kotlin.math.abs
-          import kotlin.math.max
-          import kotlin.math.min
 
           data class MarkResult(
               val score: Int,
               val hasTwoPart: Boolean,
-              val centerX: Int,
-              val centerY: Int,
-              val colorTag: String
+              val centerX: Int
           )
 
-          /**
-           * SmartMarkDetector v16.2 FogFix:
-           * 1. Mở trần kích thước cho dấu ! to (blobArea tới 1450, bh tới 62, bw tới 34).
-           * 2. Nới ngưỡng sáng & tương phản để bắt chuẩn trong sương mù / cực quang tối màu.
-           * 3. Giữ nguyên bộ lọc tương phản trái/phải chống nhầm cát vàng khi cá to nhấp phao.
-           */
-          class SmartMarkDetector {
+          class TwoPartMarkDetector {
               val gSize = 64
               private val area = gSize * gSize
               private val bgR = FloatArray(area)
               private val bgG = FloatArray(area)
               private val bgB = FloatArray(area)
-              private val curR = IntArray(area)
-              private val curG = IntArray(area)
-              private val curB = IntArray(area)
-              private val dR = FloatArray(area)
-              private val dG = FloatArray(area)
-              private val dB = FloatArray(area)
               private val fgMask = ByteArray(area)
               private val fgDelta = FloatArray(area)
-              private val visited = ByteArray(area)
-              private val queue = IntArray(area)
-
-              private val maxSmall = 32
-              private val smallCx = IntArray(maxSmall)
-              private val smallMinY = IntArray(maxSmall)
-              private val smallR = FloatArray(maxSmall)
-              private val smallG = FloatArray(maxSmall)
-              private val smallB = FloatArray(maxSmall)
+              private val colCount = IntArray(gSize)
+              private val rowCount = IntArray(gSize)
 
               private var initialized = false
               private var warmupFrames = 0
@@ -280,22 +257,8 @@ jobs:
                   globalShiftFrames = 0
               }
 
-              private fun classifyColor(r: Float, g: Float, b: Float): String {
-                  val maxC = max(r, max(g, b))
-                  val minC = min(r, min(g, b))
-                  val sat = maxC - minC
-
-                  // Nới dải sáng để bắt được cả khi bị phủ lớp màu tối của cực quang / sương mù
-                  if (r >= 155f && g >= 155f && b >= 155f && sat <= 42f) return "TRANG"
-                  if (r >= 135f && g in 60f..205f && b <= 145f && (r - b) >= 48f && (r - g) >= 22f) return "CAM"
-                  if (r >= 135f && b >= 85f && (r - g) >= 22f && (b - g) >= 4f) return "HONG"
-                  if (b >= 120f && r >= 90f && (b - g) >= 16f && (r - g) >= -6f) return "TIM"
-                  if (g >= 115f && (g - r) >= 18f && (g - b) >= 26f) return "XANH"
-                  return "KHAC"
-              }
-
               fun detect(pixels: IntArray): MarkResult {
-                  val zero = MarkResult(0, false, -1, -1, "NONE")
+                  val zero = MarkResult(0, false, -1)
                   if (pixels.size < area) return zero
 
                   if (!initialized) {
@@ -322,57 +285,41 @@ jobs:
                       return zero
                   }
 
-                  var sumDR = 0f
-                  var sumDG = 0f
-                  var sumDB = 0f
-                  for (i in 0 until area) {
-                      val p = pixels[i]
-                      val r = (p shr 16) and 0xFF
-                      val g = (p shr 8) and 0xFF
-                      val b = p and 0xFF
-                      curR[i] = r
-                      curG[i] = g
-                      curB[i] = b
-                      val dr = r - bgR[i]
-                      val dg = g - bgG[i]
-                      val db = b - bgB[i]
-                      dR[i] = dr
-                      dG[i] = dg
-                      dB[i] = db
-                      sumDR += dr
-                      sumDG += dg
-                      sumDB += db
-                  }
-
-                  val meanDR = sumDR / area
-                  val meanDG = sumDG / area
-                  val meanDB = sumDB / area
-                  val globalBrightShift = abs(meanDR) + abs(meanDG) + abs(meanDB)
-
                   fgMask.fill(0)
+                  colCount.fill(0)
                   var totalFg = 0
-                  for (i in 0 until area) {
-                      val adjDC = abs(dR[i] - meanDR) + abs(dG[i] - meanDG) + abs(dB[i] - meanDB)
-                      if (adjDC > 22f) {
-                          fgMask[i] = 1
-                          fgDelta[i] = adjDC
-                          totalFg++
-                      } else {
-                          val blend = if (globalBrightShift > 16f) 0.25f else 0.05f
-                          val keep = 1f - blend
-                          bgR[i] = bgR[i] * keep + curR[i] * blend
-                          bgG[i] = bgG[i] * keep + curG[i] * blend
-                          bgB[i] = bgB[i] * keep + curB[i] * blend
+
+                  for (y in 0 until gSize) {
+                      val rowOff = y * gSize
+                      for (x in 0 until gSize) {
+                          val i = rowOff + x
+                          val p = pixels[i]
+                          val r = (p shr 16) and 0xFF
+                          val g = (p shr 8) and 0xFF
+                          val b = p and 0xFF
+
+                          val dC = abs(r - bgR[i]) + abs(g - bgG[i]) + abs(b - bgB[i])
+                          if (dC > 22f) {
+                              fgMask[i] = 1
+                              fgDelta[i] = dC
+                              colCount[x]++
+                              totalFg++
+                          } else {
+                              bgR[i] = bgR[i] * 0.96f + r * 0.04f
+                              bgG[i] = bgG[i] * 0.96f + g * 0.04f
+                              bgB[i] = bgB[i] * 0.96f + b * 0.04f
+                          }
                       }
                   }
 
-                  if (totalFg > (area * 55) / 100) {
+                  if (totalFg > (area * 58) / 100) {
                       globalShiftFrames++
-                      if (globalShiftFrames >= 6) {
+                      if (globalShiftFrames >= 8) {
                           for (i in 0 until area) {
-                              bgR[i] = curR[i].toFloat()
-                              bgG[i] = curG[i].toFloat()
-                              bgB[i] = curB[i].toFloat()
+                              val p = pixels[i]
+                              bgR[i] = ((p shr 16) and 0xFF).toFloat()
+                              bgG[i] = ((p shr 8) and 0xFF).toFloat()
+                              bgB[i] = (p and 0xFF).toFloat()
                           }
                           warmupFrames = 1
                           globalShiftFrames = 0
@@ -382,209 +329,125 @@ jobs:
                       globalShiftFrames = 0
                   }
 
-                  if (totalFg < 20) return zero
+                  if (totalFg < 6) return zero
 
-                  visited.fill(0)
-                  var smallCount = 0
+                  val stripW = 11
+                  var bestX0 = 0
+                  var bestSum = 0
+                  var curSum = 0
+                  for (x in 0 until stripW) curSum += colCount[x]
+                  bestSum = curSum
+                  for (x in stripW until gSize) {
+                      curSum += colCount[x] - colCount[x - stripW]
+                      if (curSum > bestSum) {
+                          bestSum = curSum
+                          bestX0 = x - stripW + 1
+                      }
+                  }
+                  if (bestSum < 6) return zero
 
-                  var bestScore = 0
-                  var bestCx = -1
-                  var bestCy = -1
-                  var bestMaxY = -1
-                  var bestColor = "NONE"
-                  var bestAvgR = 0f
-                  var bestAvgG = 0f
-                  var bestAvgB = 0f
+                  val x1 = (bestX0 + stripW - 1).coerceAtMost(gSize - 1)
 
-                  for (startIdx in 0 until area) {
-                      if (fgMask[startIdx].toInt() == 0 || visited[startIdx].toInt() == 1) continue
+                  rowCount.fill(0)
+                  var minY = gSize
+                  var maxY = -1
+                  var minX = x1
+                  var maxX = bestX0
+                  var deltaSum = 0f
 
-                      var qHead = 0
-                      var qTail = 0
-                      visited[startIdx] = 1
-                      queue[qTail++] = startIdx
-
-                      var minX = gSize
-                      var maxX = -1
-                      var minY = gSize
-                      var maxY = -1
-                      var sumX = 0
-                      var sumY = 0
-                      var sumR = 0f
-                      var sumG = 0f
-                      var sumB = 0f
-                      var sumDelta = 0f
-
-                      while (qHead < qTail) {
-                          val idx = queue[qHead++]
-                          val x = idx % gSize
-                          val y = idx / gSize
-                          if (x < minX) minX = x
-                          if (x > maxX) maxX = x
+                  for (y in 0 until gSize) {
+                      val rowOff = y * gSize
+                      var rc = 0
+                      for (x in bestX0..x1) {
+                          val idx = rowOff + x
+                          if (fgMask[idx].toInt() == 1) {
+                              rc++
+                              deltaSum += fgDelta[idx]
+                              if (x < minX) minX = x
+                              if (x > maxX) maxX = x
+                          }
+                      }
+                      rowCount[y] = rc
+                      if (rc > 0) {
                           if (y < minY) minY = y
                           if (y > maxY) maxY = y
-                          sumX += x
-                          sumY += y
-                          sumR += curR[idx]
-                          sumG += curG[idx]
-                          sumB += curB[idx]
-                          sumDelta += fgDelta[idx]
-
-                          if (x > 0) {
-                              val n = idx - 1
-                              if (fgMask[n].toInt() == 1 && visited[n].toInt() == 0) {
-                                  visited[n] = 1; queue[qTail++] = n
-                              }
-                          }
-                          if (x + 1 < gSize) {
-                              val n = idx + 1
-                              if (fgMask[n].toInt() == 1 && visited[n].toInt() == 0) {
-                                  visited[n] = 1; queue[qTail++] = n
-                              }
-                          }
-                          if (y > 0) {
-                              val n = idx - gSize
-                              if (fgMask[n].toInt() == 1 && visited[n].toInt() == 0) {
-                                  visited[n] = 1; queue[qTail++] = n
-                              }
-                          }
-                          if (y + 1 < gSize) {
-                              val n = idx + gSize
-                              if (fgMask[n].toInt() == 1 && visited[n].toInt() == 0) {
-                                  visited[n] = 1; queue[qTail++] = n
-                              }
-                          }
                       }
+                  }
 
-                      val blobArea = qTail
-                      val bw = (maxX - minX + 1).coerceAtLeast(1)
-                      val bh = (maxY - minY + 1).coerceAtLeast(1)
-                      val avgR = sumR / blobArea
-                      val avgG = sumG / blobArea
-                      val avgB = sumB / blobArea
-                      val cx = sumX / blobArea
-                      val cy = sumY / blobArea
+                  val bh = maxY - minY + 1
+                  val bw = (maxX - minX + 1).coerceAtLeast(1)
+                  if (bh < 5 || bh > 60) return zero
+                  val aspect = bh.toFloat() / bw.toFloat()
+                  if (aspect < 1.25f) return zero
 
-                      if (blobArea in 3..140 && bw <= 18 && bh <= 18 && smallCount < maxSmall) {
-                          smallCx[smallCount] = cx
-                          smallMinY[smallCount] = minY
-                          smallR[smallCount] = avgR
-                          smallG[smallCount] = avgG
-                          smallB[smallCount] = avgB
-                          smallCount++
+                  val leftStart = (bestX0 - 5).coerceAtLeast(0)
+                  val leftEnd = (bestX0 - 1).coerceAtLeast(0)
+                  val rightStart = (x1 + 1).coerceAtMost(gSize - 1)
+                  val rightEnd = (x1 + 5).coerceAtMost(gSize - 1)
+
+                  var marginFg = 0
+                  var marginArea = 0
+                  for (y in minY..maxY) {
+                      val rowOff = y * gSize
+                      for (x in leftStart until leftEnd) {
+                          marginArea++
+                          if (fgMask[rowOff + x].toInt() == 1) marginFg++
                       }
-
-                      // Mở rộng trần kích thước cho dấu ! to (lên tới 1450px, cao 62px, rộng 34px)
-                      if (blobArea !in 24..1450) continue
-                      if (bh !in 8..62 || bw !in 3..34) continue
-                      val aspect = bh.toFloat() / bw.toFloat()
-                      if (aspect < 1.45f || aspect > 8.5f) continue
-                      val fillRatio = blobArea.toFloat() / (bw * bh).toFloat()
-                      if (fillRatio < 0.40f) continue
-
-                      val maxC = max(avgR, max(avgG, avgB))
-                      if (maxC < 95f) continue
-
-                      var colorDiffSum = 0f
-                      for (k in 0 until blobArea) {
-                          val pIdx = queue[k]
-                          colorDiffSum += abs(curR[pIdx] - avgR) + abs(curG[pIdx] - avgG) + abs(curB[pIdx] - avgB)
+                      for (x in rightStart..rightEnd) {
+                          marginArea++
+                          if (fgMask[rowOff + x].toInt() == 1) marginFg++
                       }
-                      val colorVar = colorDiffSum / blobArea
-                      if (colorVar > 58f) continue
+                  }
+                  val marginRatio = if (marginArea > 0) marginFg.toFloat() / marginArea else 0f
+                  if (marginRatio > 0.30f) return zero
 
-                      var marginArea = 0
-                      var marginFg = 0
-                      var leftCnt = 0; var leftR = 0f; var leftG = 0f; var leftB = 0f
-                      var rightCnt = 0; var rightR = 0f; var rightG = 0f; var rightB = 0f
-
-                      val leftStart = (minX - 4).coerceAtLeast(0)
-                      val leftEnd = minX
-                      val rightStart = maxX + 1
-                      val rightEnd = (maxX + 4).coerceAtMost(gSize - 1)
-
-                      for (y in minY..maxY) {
-                          val rowOff = y * gSize
-                          for (x in leftStart until leftEnd) {
-                              marginArea++
-                              val pIdx = rowOff + x
-                              if (fgMask[pIdx].toInt() == 1) {
-                                  marginFg++
-                              } else if (x <= minX - 2) {
-                                  leftCnt++
-                                  leftR += curR[pIdx]; leftG += curG[pIdx]; leftB += curB[pIdx]
+                  var hasTwoPart = false
+                  var upperRows = 0
+                  var gapRows = 0
+                  var lowerRows = 0
+                  var phase = 0
+                  for (y in minY..maxY) {
+                      val hasPx = rowCount[y] > 0
+                      when (phase) {
+                          0 -> {
+                              if (hasPx) upperRows++
+                              else if (upperRows >= 3) {
+                                  phase = 1
+                                  gapRows = 1
                               }
                           }
-                          if (rightStart < gSize) {
-                              for (x in rightStart..rightEnd) {
-                                  marginArea++
-                                  val pIdx = rowOff + x
-                                  if (fgMask[pIdx].toInt() == 1) {
-                                      marginFg++
-                                  } else if (x >= maxX + 2) {
-                                      rightCnt++
-                                      rightR += curR[pIdx]; rightG += curG[pIdx]; rightB += curB[pIdx]
+                          1 -> {
+                              if (!hasPx) gapRows++
+                              else {
+                                  if (gapRows in 1..8) {
+                                      phase = 2
+                                      lowerRows = 1
+                                  } else {
+                                      break
                                   }
                               }
                           }
-                      }
-                      val marginRatio = if (marginArea > 0) marginFg.toFloat() / marginArea else 0f
-                      if (marginRatio > 0.36f) continue
-
-                      // Chặn nền cát/nước lộ ra (lDiff/rDiff ~0..12) nhưng vẫn cho qua dấu ! mờ trong sương mù (>= 24)
-                      if (leftCnt >= 3) {
-                          val lDiff = abs(avgR - leftR / leftCnt) + abs(avgG - leftG / leftCnt) + abs(avgB - leftB / leftCnt)
-                          if (lDiff < 24f) continue
-                      }
-                      if (rightCnt >= 3) {
-                          val rDiff = abs(avgR - rightR / rightCnt) + abs(avgG - rightG / rightCnt) + abs(avgB - rightB / rightCnt)
-                          if (rDiff < 24f) continue
-                      }
-
-                      val avgDelta = sumDelta / blobArea
-                      if (avgDelta < 24f) continue
-
-                      val colorTag = classifyColor(avgR, avgG, avgB)
-
-                      var score = 32
-                      score += when (colorTag) {
-                          "CAM", "HONG", "TIM", "XANH" -> 26
-                          "TRANG" -> 18
-                          else -> 4
-                      }
-                      score += if (aspect >= 1.8f && fillRatio >= 0.48f) 12 else 6
-                      score += if (marginRatio < 0.14f) 10 else if (marginRatio < 0.24f) 5 else 0
-                      score += ((avgDelta - 22f) * 0.28f).toInt().coerceIn(0, 16)
-
-                      if (score > bestScore) {
-                          bestScore = score
-                          bestCx = cx
-                          bestCy = cy
-                          bestMaxY = maxY
-                          bestColor = colorTag
-                          bestAvgR = avgR
-                          bestAvgG = avgG
-                          bestAvgB = avgB
-                      }
-                  }
-
-                  if (bestScore <= 0) return zero
-
-                  var hasTwoPart = false
-                  for (i in 0 until smallCount) {
-                      val dy = smallMinY[i] - bestMaxY
-                      val dx = abs(smallCx[i] - bestCx)
-                      if (dy in 1..14 && dx <= 7) {
-                          val cDiff = abs(smallR[i] - bestAvgR) + abs(smallG[i] - bestAvgG) + abs(smallB[i] - bestAvgB)
-                          if (cDiff < 110f) {
-                              hasTwoPart = true
-                              break
+                          2 -> {
+                              if (hasPx) lowerRows++ else break
                           }
                       }
                   }
-                  if (hasTwoPart) bestScore += 14
+                  if (upperRows >= 3 && gapRows in 1..8 && lowerRows in 1..10) {
+                      hasTwoPart = true
+                  }
 
-                  return MarkResult(bestScore.coerceIn(0, 100), hasTwoPart, bestCx, bestCy, bestColor)
+                  val avgDelta = deltaSum / bestSum
+                  val concentration = bestSum.toFloat() / totalFg.toFloat()
+
+                  var score = 26
+                  if (hasTwoPart) score += 26
+                  if (aspect >= 1.8f) score += 10
+                  if (marginRatio < 0.08f) score += 12 else if (marginRatio < 0.16f) score += 6
+                  if (concentration > 0.65f) score += 8
+                  score += ((avgDelta - 18f) * 0.48f).toInt().coerceIn(0, 26)
+
+                  val cx = (minX + maxX) / 2
+                  return MarkResult(score.coerceIn(0, 100), hasTwoPart, cx)
               }
           }
           EOF
@@ -1327,13 +1190,13 @@ jobs:
               private var imageReader: ImageReader? = null
               private var wakeLock: PowerManager.WakeLock? = null
 
-              private val markDetector = SmartMarkDetector()
+              private val markDetector = TwoPartMarkDetector()
               private lateinit var vibDetector: VibrationBiteDetector
               @Volatile private var fishDetector: YoloDetector? = null
               private var ocrHelper: OcrHelper? = null
               private var vlmAgent: GeminiVisionAgent? = null
 
-              private val captureThread = HandlerThread("ZeroCopyCaptureThread", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
+              private val captureThread = HandlerThread("ZeroCopyCaptureThread", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
               private val captureHandler = Handler(captureThread.looper)
               private val botExecutor = Executors.newSingleThreadExecutor()
               private val ocrExecutor = Executors.newSingleThreadExecutor()
@@ -1372,7 +1235,6 @@ jobs:
               @Volatile private var lastCaptureMs = 0L
               @Volatile private var currentFps = 0
               @Volatile private var projectionAlive = false
-              @Volatile private var lastUiStatusMs = 0L
 
               @Volatile private var roiScreenX = 0
               @Volatile private var roiScreenY = 0
@@ -1385,7 +1247,7 @@ jobs:
               private val botSessionId = AtomicLong(0L)
               private val ocrGen = AtomicLong(0L)
               @Volatile private var isWaitingBite = false
-              @Volatile private var antiWaveStrict = true
+              @Volatile private var antiWaveStrict = false
               // 0 = TẮT, 1 = THƯỜNG (vòng nâu nhạt), 2 = <=50, 3 = <=100, 4 = TẤT CẢ
               @Volatile private var autoSellMode = 1
               @Volatile private var giantFightEnabled = true
@@ -1394,7 +1256,7 @@ jobs:
               @Volatile private var autoBait = false
               @Volatile private var ecoMode = false
               @Volatile private var alert85Enabled = false
-              @Volatile private var aiThresholdPct = 55
+              @Volatile private var aiThresholdPct = 37
               @Volatile private var lastPeakPct = 0
               private var roiSizeDp = 64
 
@@ -1570,7 +1432,7 @@ jobs:
                           previewImg.setImageBitmap(reusablePreviewBmp)
                           previewImg.invalidate()
                       }
-                      mainHandler.postDelayed(this, if (ecoMode) 3000L else 500L)
+                      mainHandler.postDelayed(this, if (ecoMode) 2500L else 300L)
                   }
               }
 
@@ -1607,12 +1469,12 @@ jobs:
                       initOrResizeDisplay(forceRecreate = true)
                       setupOverlays()
                       mainHandler.postDelayed(monitorRunnable, 1000L)
-                      mainHandler.postDelayed(previewRunnable, 500L)
+                      mainHandler.postDelayed(previewRunnable, 350L)
 
                       botExecutor.execute {
                           ocrHelper = OcrHelper()
                           checkAccessStatus(apiKey.isNotEmpty())
-                          addLog("v16.2 FogFix sẵn sàng")
+                          addLog("v15.3 Stable sẵn sàng")
                       }
                   }
                   return START_NOT_STICKY
@@ -1720,7 +1582,7 @@ jobs:
                       updateStatus("LỖI: CHƯA BẬT HT TIẾP CẬN!", Color.RED)
                   } else {
                       val vlmTag = if (hasVlm) "+VLM" else ""
-                      updateStatus("v16.2 FogFix sẵn sàng$vlmTag", Color.BLACK)
+                      updateStatus("v15.3 Stable sẵn sàng$vlmTag", Color.BLACK)
                   }
               }
 
@@ -1881,14 +1743,14 @@ jobs:
                           val nowMs = SystemClock.elapsedRealtime()
                           val hasJobs = pendingCropJobs.isNotEmpty()
                           val runningNow = isRunning
-                          val waitingNow = isWaitingBite
 
+                          // Khi DỪNG: không xử lý khung hình nặng (chỉ lấy mẫu nhẹ nếu không bật PIN)
                           if (!runningNow && !hasJobs) {
                               if (ecoMode || nowMs - lastCaptureMs < 400L) return@setOnImageAvailableListener
                           } else {
                               val minInterval = when {
-                                  waitingNow -> if (ecoMode || batteryTempC >= 41.0f) 65L else 48L
-                                  else -> 55L
+                                  isWaitingBite -> if (ecoMode || batteryTempC >= 40.5f) 38L else 26L
+                                  else -> 25L
                               }
                               if (nowMs - lastCaptureMs < minInterval && !hasJobs) return@setOnImageAvailableListener
                           }
@@ -1900,32 +1762,30 @@ jobs:
                           val rowStride = plane.rowStride
                           val bufLimit = buffer.limit()
 
-                          if (waitingNow || (!runningNow && !ecoMode)) {
-                              val pad = dp(3)
-                              val sx = (roiScreenX + pad).coerceIn(0, screenW - 2)
-                              val sy = (roiScreenY + pad).coerceIn(0, screenH - 2)
-                              val rw = (roiScreenW - pad * 2).coerceIn(2, screenW - sx)
-                              val rh = (roiScreenH - pad * 2).coerceIn(2, screenH - sy)
+                          val pad = dp(3)
+                          val sx = (roiScreenX + pad).coerceIn(0, screenW - 2)
+                          val sy = (roiScreenY + pad).coerceIn(0, screenH - 2)
+                          val rw = (roiScreenW - pad * 2).coerceIn(2, screenW - sx)
+                          val rh = (roiScreenH - pad * 2).coerceIn(2, screenH - sy)
 
-                              synchronized(roiLock) {
-                                  for (gy in 0 until 64) {
-                                      val y = sy + (gy * rh) / 64
-                                      val rowBase = y * rowStride
-                                      val gridRow = gy * 64
-                                      for (gx in 0 until 64) {
-                                          val x = sx + (gx * rw) / 64
-                                          val off = rowBase + x * pixelStride
-                                          if (off + 2 < bufLimit) {
-                                              val red = buffer.get(off).toInt() and 0xFF
-                                              val grn = buffer.get(off + 1).toInt() and 0xFF
-                                              val blu = buffer.get(off + 2).toInt() and 0xFF
-                                              latestRoiGrid[gridRow + gx] = (0xFF shl 24) or (red shl 16) or (grn shl 8) or blu
-                                          }
+                          synchronized(roiLock) {
+                              for (gy in 0 until 64) {
+                                  val y = sy + (gy * rh) / 64
+                                  val rowBase = y * rowStride
+                                  val gridRow = gy * 64
+                                  for (gx in 0 until 64) {
+                                      val x = sx + (gx * rw) / 64
+                                      val off = rowBase + x * pixelStride
+                                      if (off + 2 < bufLimit) {
+                                          val red = buffer.get(off).toInt() and 0xFF
+                                          val grn = buffer.get(off + 1).toInt() and 0xFF
+                                          val blu = buffer.get(off + 2).toInt() and 0xFF
+                                          latestRoiGrid[gridRow + gx] = (0xFF shl 24) or (red shl 16) or (grn shl 8) or blu
                                       }
                                   }
-                                  hasRoiFrame = true
-                                  roiFrameSeq.incrementAndGet()
                               }
+                              hasRoiFrame = true
+                              roiFrameSeq.incrementAndGet()
                           }
 
                           while (true) {
@@ -1948,9 +1808,12 @@ jobs:
                               }
                           }
 
-                          if (runningNow && !waitingNow && nowMs - lastHalfCacheMs >= 650L) {
-                              lastHalfCacheMs = nowMs
-                              updateHalfCacheFromPlane(buffer, rowStride, pixelStride, bufLimit)
+                          if (runningNow) {
+                              val cacheGap = if (isWaitingBite) 480L else 90L
+                              if (nowMs - lastHalfCacheMs >= cacheGap) {
+                                  lastHalfCacheMs = nowMs
+                                  updateHalfCacheFromPlane(buffer, rowStride, pixelStride, bufLimit)
+                              }
                           }
 
                           frameCounter.incrementAndGet()
@@ -1983,7 +1846,7 @@ jobs:
 
                   virtualDisplay?.release()
                   virtualDisplay = mediaProjection?.createVirtualDisplay(
-                      "FishBotV162",
+                      "FishBotV153",
                       screenW, screenH, densityDpi,
                       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                       newReader.surface, null, captureHandler
@@ -1998,7 +1861,7 @@ jobs:
                   x1: Int,
                   y1: Int,
                   step: Int = 2,
-                  waitMs: Long = 140L,
+                  waitMs: Long = 90L,
                   minCacheMs: Long = 0L
               ): CropResult? {
                   val sx0 = x0.coerceIn(0, screenW - 2)
@@ -2065,7 +1928,7 @@ jobs:
                       (screenW * 0.98f).toInt(),
                       (screenH * 0.76f).toInt(),
                       step = 4,
-                      waitMs = 90L
+                      waitMs = 50L
                   ) ?: return false
                   return try {
                       hasCardBackground(crop)
@@ -2177,7 +2040,7 @@ jobs:
                       (screenW * 0.66f).toInt(),
                       (screenH * 0.83f).toInt(),
                       step = 4,
-                      waitMs = 100L
+                      waitMs = 55L
                   ) ?: return false
                   return try {
                       val whiteTop = regionLightRatio(crop, 0.36f, 0.58f, 0.64f, 0.68f)
@@ -2268,7 +2131,7 @@ jobs:
               }
 
               private fun isTopRightMenuVisibleFast(minFreshMs: Long = 0L): Boolean {
-                  val wait = if (minFreshMs > 0L) 220L else 140L
+                  val wait = if (minFreshMs > 0L) 200L else 90L
                   val crop = grabCrop(
                       (screenW * 0.52f).toInt(),
                       0,
@@ -2294,7 +2157,7 @@ jobs:
                       (screenW * 0.66f).toInt(),
                       (screenH * 0.28f).toInt(),
                       step = 8,
-                      waitMs = 95L
+                      waitMs = 45L
                   ) ?: return false
                   return try {
                       val w = crop.bmp.width
@@ -2322,7 +2185,7 @@ jobs:
                       (screenW * 0.78f).toInt(),
                       (screenH * 0.88f).toInt(),
                       step = 2,
-                      waitMs = 140L
+                      waitMs = 80L
                   ) ?: return false
                   return try {
                       val items = ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 700L)
@@ -2363,7 +2226,7 @@ jobs:
                               (screenW * 0.78f).toInt(),
                               (screenH * 0.88f).toInt(),
                               step = 2,
-                              waitMs = 140L
+                              waitMs = 80L
                           )
                           if (crop != null) {
                               val items = try {
@@ -2437,7 +2300,7 @@ jobs:
                       (screenW * 0.76f).toInt(),
                       (screenH * 0.17f).toInt(),
                       step = 4,
-                      waitMs = 95L
+                      waitMs = 45L
                   ) ?: return false
                   return try {
                       hasRedBossHealthBar(crop.bmp)
@@ -2458,17 +2321,17 @@ jobs:
               }
 
               private fun startForegroundNotification() {
-                  val channelId = "fish_bot_v162"
+                  val channelId = "fish_bot_v153"
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "FishBot v16.2 FogFix", NotificationManager.IMPORTANCE_LOW)
+                      val channel = NotificationChannel(channelId, "FishBot v15.3 Stable", NotificationManager.IMPORTANCE_LOW)
                       getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
                   }
                   val notif = NotificationCompat.Builder(this, channelId)
-                      .setContentTitle("FishBot v16.2 FogFix")
-                      .setContentText("Bắt chuẩn dấu ! to, cực quang & sương mù • Mát máy")
+                      .setContentTitle("FishBot v15.3 Stable")
+                      .setContentText("Lõi v15.2 ổn định • Tự tắt dịch vụ ở 15% pin chống sập nguồn")
                       .setSmallIcon(android.R.drawable.ic_media_play)
                       .build()
-                  startForeground(162, notif)
+                  startForeground(153, notif)
               }
 
               private fun createOverlayParams(w: Int, h: Int, x: Int, y: Int, keepScreenOn: Boolean = false): WindowManager.LayoutParams {
@@ -2510,9 +2373,9 @@ jobs:
                   p.putInt("reel_x", reelParams.x).putInt("reel_y", reelParams.y)
                   p.putInt("bait_x", baitParams.x).putInt("bait_y", baitParams.y)
                   p.putInt("panel_x", panelParams.x).putInt("panel_y", panelParams.y)
-                  p.putInt("thresh_v16", aiThresholdPct)
+                  p.putInt("thresh", aiThresholdPct)
                   p.putInt("auto_sell_mode_v14", autoSellMode)
-                  p.putBoolean("anti_wave_strict_v16", antiWaveStrict)
+                  p.putBoolean("anti_wave_strict_v14", antiWaveStrict)
                   p.apply()
               }
 
@@ -2538,10 +2401,10 @@ jobs:
 
               private fun setupOverlays() {
                   val lp = getSharedPreferences("fishbot_layout", Context.MODE_PRIVATE)
-                  aiThresholdPct = lp.getInt("thresh_v16", 55).coerceIn(25, 92)
+                  aiThresholdPct = lp.getInt("thresh", 37).coerceIn(15, 90)
                   roiSizeDp = lp.getInt("roi_dp", 64).coerceIn(48, 150)
                   autoSellMode = lp.getInt("auto_sell_mode_v14", 1).coerceIn(0, 4)
-                  antiWaveStrict = lp.getBoolean("anti_wave_strict_v16", true)
+                  antiWaveStrict = lp.getBoolean("anti_wave_strict_v14", false)
 
                   panelView = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
@@ -2588,9 +2451,9 @@ jobs:
                               initOrResizeDisplay(forceRecreate = false)
                               syncRoiRectFromView()
                               val mySession = botSessionId.incrementAndGet()
-                              val wTag = if (antiWaveStrict) "Lọc=BẬT" else "Lọc=TẮT"
-                              addLog("Bắt đầu v16.2 (Ng:$aiThresholdPct% $wTag ${sellModeLabel()})")
-                              persistStats("Đang câu v16.2 (Ng:$aiThresholdPct% ${sellModeLabel()})")
+                              val wTag = if (antiWaveStrict) "2p=ON" else "2p=OFF"
+                              addLog("Bắt đầu v15.3 (Ng:$aiThresholdPct% $wTag ${sellModeLabel()})")
+                              persistStats("Đang câu v15.3 (Ng:$aiThresholdPct% ${sellModeLabel()})")
                               startBotLoop(mySession)
                           } else {
                               botSessionId.incrementAndGet()
@@ -2635,7 +2498,7 @@ jobs:
                       setPadding(0, dp(1), 0, dp(1))
                       layoutParams = LinearLayout.LayoutParams(dp(28), dp(21))
                       setOnClickListener {
-                          aiThresholdPct = (aiThresholdPct - 2).coerceAtLeast(25)
+                          aiThresholdPct = (aiThresholdPct - 2).coerceAtLeast(15)
                           threshText.text = "Ng: $aiThresholdPct%"
                           saveLayoutPrefs()
                       }
@@ -2654,7 +2517,7 @@ jobs:
                       setPadding(0, dp(1), 0, dp(1))
                       layoutParams = LinearLayout.LayoutParams(dp(28), dp(21))
                       setOnClickListener {
-                          aiThresholdPct = (aiThresholdPct + 2).coerceAtMost(92)
+                          aiThresholdPct = (aiThresholdPct + 2).coerceAtMost(90)
                           threshText.text = "Ng: $aiThresholdPct%"
                           saveLayoutPrefs()
                       }
@@ -2950,16 +2813,16 @@ jobs:
                   tapPoint(loc[0] + view.width / 2f, loc[1] + view.height / 2f)
               }
 
-              private fun triggerAsyncOcrCheck(alsoFindCollect: Boolean = false, scanStep: Int = 2) {
+              private fun triggerAsyncOcrCheck(alsoFindCollect: Boolean = false) {
                   if (ocrBusy) return
                   val myGen = ocrGen.get()
                   ocrBusy = true
                   ocrExecutor.execute {
                       try {
                           Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-                          val crop = grabCrop(0, 0, screenW, screenH, step = scanStep, waitMs = 160L) ?: return@execute
+                          val crop = grabCrop(0, 0, screenW, screenH, step = 2, waitMs = 110L) ?: return@execute
                           val items = try {
-                              ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 750L) ?: emptyList()
+                              ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 800L) ?: emptyList()
                           } finally {
                               crop.bmp.recycle()
                           }
@@ -2983,7 +2846,7 @@ jobs:
                   fishExecutor.execute {
                       try {
                           Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-                          val crop = grabCrop(0, 0, screenW, screenH, step = 2, waitMs = 140L) ?: return@execute
+                          val crop = grabCrop(0, 0, screenW, screenH, step = 2, waitMs = 100L) ?: return@execute
                           val fish = try {
                               det.detectBestFish(crop.bmp, 0.28f)
                           } finally {
@@ -3011,7 +2874,7 @@ jobs:
                   catchCount++
                   bitesSinceBait++
                   persistStats(note)
-                  Thread.sleep(450)
+                  Thread.sleep(420)
                   if (catchCount % 40 == 0) {
                       val restSec = Random.nextInt(5, 9)
                       updateStatus("Nghỉ nhịp ${restSec}s (Cá: $catchCount)...")
@@ -3029,8 +2892,6 @@ jobs:
                       var lastProcessedSeq = -1L
                       var consecutiveHits = 0
                       var lastHitX = -1
-                      var lastHitY = -1
-                      var lastHitColor = ""
                       var failedCastCount = 0
                       var vlmAttempts = 0
                       var consecutiveRecoveries = 0
@@ -3044,7 +2905,7 @@ jobs:
                               if (!isCharging && batteryPct in 1..15) {
                                   addLog("Tự dừng & tắt dịch vụ: Pin yếu ($batteryPct%)")
                                   persistStats("Tự dừng & tắt dịch vụ bảo vệ pin ($batteryPct%)")
-                                  updateStatus("Pin $batteryPct% -> Tắt bot bảo vệ pin!", Color.RED)
+                                  updateStatus("Pin $batteryPct% -> Tắt bot chống sập nguồn!", Color.RED)
                                   vibrateShort()
                                   isRunning = false
                                   userStopping = true
@@ -3083,7 +2944,7 @@ jobs:
                                       tapPoint(screenW * 0.46f, screenH * 0.30f)
                                       Thread.sleep(260)
 
-                                      val crop = grabCrop((screenW * 0.50f).toInt(), (screenH * 0.62f).toInt(), screenW, screenH, step = 2, waitMs = 150L)
+                                      val crop = grabCrop((screenW * 0.50f).toInt(), (screenH * 0.62f).toInt(), screenW, screenH, step = 2, waitMs = 120L)
                                       if (crop != null) {
                                           val items = try {
                                               ocrHelper?.scanCrop(crop.bmp, crop.offsetX, crop.offsetY, crop.step, getPanelExcludeRect(), 800L) ?: emptyList()
@@ -3100,7 +2961,7 @@ jobs:
                                       tapPoint(screenW * 0.861f, screenH * 0.072f)
                                       Thread.sleep(260)
 
-                                      val closeCrop = grabCrop(0, 0, screenW, (screenH * 0.45f).toInt(), step = 2, waitMs = 150L)
+                                      val closeCrop = grabCrop(0, 0, screenW, (screenH * 0.45f).toInt(), step = 2, waitMs = 120L)
                                       if (closeCrop != null) {
                                           val itemsClose = try {
                                               ocrHelper?.scanCrop(closeCrop.bmp, closeCrop.offsetX, closeCrop.offsetY, closeCrop.step, getPanelExcludeRect(), 700L) ?: emptyList()
@@ -3126,7 +2987,7 @@ jobs:
 
                                       updateStatus("Quăng cần... (Cá: $catchCount)")
                                       tapDotCenter(castDot)
-                                      Thread.sleep(1350)
+                                      Thread.sleep(1050)
                                       if (!isRunning || botSessionId.get() != sessionId) break
 
                                       if (tryHandleRepairDialog()) {
@@ -3149,8 +3010,6 @@ jobs:
                                       lastProcessedSeq = -1L
                                       consecutiveHits = 0
                                       lastHitX = -1
-                                      lastHitY = -1
-                                      lastHitColor = ""
                                       lastPeakPct = 0
                                       ocrMenuVisible = false
                                       ocrEscaped = false
@@ -3217,12 +3076,12 @@ jobs:
                                           state = BotState.CASTING
                                           continue
                                       }
-                                      val ocrGap = if (ecoMode || batteryTempC >= 40.5f) 5500L else 3500L
-                                      if (now - lastOcrTrigger > ocrGap && elapsed > 2200L) {
+                                      val ocrGap = if (ecoMode || batteryTempC >= 40.5f) 2200L else 1400L
+                                      if (now - lastOcrTrigger > ocrGap && elapsed > 1600L) {
                                           lastOcrTrigger = now
-                                          triggerAsyncOcrCheck(alsoFindCollect = false, scanStep = 3)
+                                          triggerAsyncOcrCheck(alsoFindCollect = false)
                                       }
-                                      if (filterLevel > 0 && now - lastAiCheck > 1400L) {
+                                      if (filterLevel > 0 && now - lastAiCheck > 1200L) {
                                           lastAiCheck = now
                                           triggerAsyncFishCheck()
                                       }
@@ -3237,52 +3096,44 @@ jobs:
                                           val score = res.score
                                           if (score > lastPeakPct) lastPeakPct = score
 
-                                          val isOfficialColor = (res.colorTag != "KHAC" && res.colorTag != "NONE")
                                           val validCandidate = if (antiWaveStrict) {
-                                              isOfficialColor && score >= aiThresholdPct
+                                              res.hasTwoPart && score >= aiThresholdPct
                                           } else {
                                               score >= aiThresholdPct
                                           }
 
                                           if (validCandidate) {
-                                              val samePos = (lastHitX != -1 &&
-                                                  abs(res.centerX - lastHitX) <= 4 &&
-                                                  abs(res.centerY - lastHitY) <= 4 &&
-                                                  res.colorTag == lastHitColor)
-                                              if (samePos) {
+                                              if (lastHitX == -1 || abs(res.centerX - lastHitX) <= 5) {
                                                   consecutiveHits++
                                               } else {
                                                   consecutiveHits = 1
                                               }
                                               lastHitX = res.centerX
-                                              lastHitY = res.centerY
-                                              lastHitColor = res.colorTag
                                           } else {
                                               consecutiveHits = 0
                                               lastHitX = -1
-                                              lastHitY = -1
-                                              lastHitColor = ""
                                           }
 
-                                          val neededHits = when {
-                                              res.colorTag == "TRANG" && antiWaveStrict && !res.hasTwoPart -> 3
-                                              res.colorTag == "KHAC" -> 3
-                                              else -> 2
+                                          val instantHit = if (antiWaveStrict) {
+                                              res.hasTwoPart && score >= (aiThresholdPct + 12).coerceAtMost(74)
+                                          } else {
+                                              (res.hasTwoPart && score >= (aiThresholdPct + 16).coerceAtMost(74)) ||
+                                                  score >= (aiThresholdPct + 24).coerceAtMost(82)
                                           }
 
-                                          if (consecutiveHits >= neededHits) {
+                                          if (instantHit || consecutiveHits >= 2) {
                                               failedCastCount = 0
-                                              addLog("GIẬT ! $score% (${res.colorTag}, 2p=${res.hasTwoPart}, hit=$consecutiveHits)")
-                                              updateStatus("THẤY ! ${res.colorTag} ($score%) -> GIẬT!", Color.parseColor("#2E7D32"))
+                                              addLog("GIẬT ! $score% (2p=${res.hasTwoPart}, hit=$consecutiveHits)")
+                                              updateStatus("THẤY ! ($score%) -> GIẬT NGAY!", Color.parseColor("#2E7D32"))
                                               state = BotState.REELING
                                               continue
                                           }
 
                                           val fishTag = if (filterLevel > 0 && lastFishGrade > 0) "B$lastFishGrade | " else ""
-                                          val cTag = if (res.colorTag != "NONE") res.colorTag else "--"
-                                          updateStatusThrottled("${fishTag}Rình ! $score%($cTag) M:$lastPeakPct%")
+                                          val pTag = if (res.hasTwoPart) "2p" else "1p"
+                                          updateStatus("${fishTag}Rình ! $score%($pTag) M:$lastPeakPct%")
                                       }
-                                      Thread.sleep(20L)
+                                      Thread.sleep(10L)
                                   }
 
                                   BotState.REELING -> {
@@ -3336,7 +3187,7 @@ jobs:
                                                   (screenW * 0.99f).toInt(),
                                                   (screenH * 0.96f).toInt(),
                                                   step = 2,
-                                                  waitMs = 110L
+                                                  waitMs = 60L
                                               )
                                               if (cardCrop != null) {
                                                   val hasCard = hasCardBackground(cardCrop)
@@ -3401,7 +3252,7 @@ jobs:
                                                       (screenW * 0.99f).toInt(),
                                                       screenH,
                                                       step = 2,
-                                                      waitMs = 140L
+                                                      waitMs = 80L
                                                   )
                                                   if (fbCrop != null) {
                                                       val fbCircle = if (autoSellMode == 1) analyzeCircleColorOnCard(fbCrop) else CircleColorStats(false, 0, 0)
@@ -3451,7 +3302,7 @@ jobs:
                                                       break
                                                   }
                                               }
-                                              Thread.sleep(45)
+                                              Thread.sleep(35)
                                               continue
                                           }
 
@@ -3461,7 +3312,7 @@ jobs:
                                               (screenW * 0.99f).toInt(),
                                               (screenH * 0.98f).toInt(),
                                               step = 2,
-                                              waitMs = 140L
+                                              waitMs = 95L
                                           )
                                           if (crop != null) {
                                               val greenSellBtn = findGreenSellButtonOnCard(crop)
@@ -3528,7 +3379,7 @@ jobs:
                                                   break
                                               }
                                           }
-                                          Thread.sleep(35)
+                                          Thread.sleep(25)
                                       }
 
                                       if (stored) {
@@ -3608,7 +3459,7 @@ jobs:
 
                                           if (fNow - lastFightOcrMs >= 750L) {
                                               lastFightOcrMs = fNow
-                                              triggerAsyncOcrCheck(alsoFindCollect = true, scanStep = 2)
+                                              triggerAsyncOcrCheck(alsoFindCollect = true)
                                           }
 
                                           if (fNow - lastPullMs >= nextPullDelay) {
@@ -3616,9 +3467,9 @@ jobs:
                                               lastPullMs = fNow
                                               nextPullDelay = Random.nextLong(340L, 480L)
                                               tapDotCenter(reelDot)
-                                              updateStatusThrottled("🦈 Kéo B6 #$pullCount (${fightElapsed / 1000}s)", Color.parseColor("#D84315"))
+                                              updateStatus("🦈 Kéo B6 #$pullCount (${fightElapsed / 1000}s)", Color.parseColor("#D84315"))
                                           }
-                                          Thread.sleep(25L)
+                                          Thread.sleep(20L)
                                       }
                                       lastProgressMs = SystemClock.elapsedRealtime()
                                       state = BotState.CASTING
@@ -3651,7 +3502,7 @@ jobs:
                                           updateStatus("Gọi Gemini AI gỡ kẹt ($vlmAttempts/2)...", Color.parseColor("#1565C0"))
                                           setOverlaysVisible(false)
                                           Thread.sleep(100)
-                                          val crop = grabCrop(0, 0, screenW, screenH, step = 2, waitMs = 200L)
+                                          val crop = grabCrop(0, 0, screenW, screenH, step = 2, waitMs = 180L)
                                           setOverlaysVisible(true)
 
                                           if (crop != null) {
@@ -3713,17 +3564,6 @@ jobs:
               }
 
               private fun updateStatus(msg: String, color: Int = if (ecoMode) Color.WHITE else Color.BLACK) {
-                  lastUiStatusMs = SystemClock.elapsedRealtime()
-                  mainHandler.post {
-                      statusText.setTextColor(color)
-                      statusText.text = msg
-                  }
-              }
-
-              private fun updateStatusThrottled(msg: String, color: Int = if (ecoMode) Color.WHITE else Color.BLACK) {
-                  val now = SystemClock.elapsedRealtime()
-                  if (now - lastUiStatusMs < 400L) return
-                  lastUiStatusMs = now
                   mainHandler.post {
                       statusText.setTextColor(color)
                       statusText.text = msg
@@ -3875,13 +3715,13 @@ jobs:
                   }
 
                   val title = TextView(this).apply {
-                      text = "FishBot v16.2 FogFix"
+                      text = "FishBot v15.3 Stable"
                       textSize = 21f
                       setTextColor(Color.BLACK)
                   }
 
                   val note = TextView(this).apply {
-                      text = "• Mở trần kích thước cho dấu ! to & nới ngưỡng sáng/tương phản cho cực quang, sương mù\n• Giữ nguyên 100% chống nhầm cát vàng, lõi mát máy, bán cá & OCR Xác nhận/OK của v16.1."
+                      text = "• Giữ nguyên 100% lõi bắt !, bán cá & OCR Xác nhận/OK ổn định của v15.2\n• Tự tắt hẳn dịch vụ ở 15% pin (khi không sạc) & ngắt chụp nặng khi bấm DỪNG."
                       textSize = 12f
                       setTextColor(Color.DKGRAY)
                       setPadding(0, 8, 0, 12)
@@ -3914,7 +3754,7 @@ jobs:
                   }
 
                   val btnStart = Button(this).apply {
-                      text = "▶ KHỞI ĐỘNG BOT v16.2"
+                      text = "▶ KHỞI ĐỘNG BOT v15.3"
                       setBackgroundColor(Color.parseColor("#2E7D32"))
                       setTextColor(Color.WHITE)
                       setOnClickListener {
@@ -3999,8 +3839,8 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload APK v16.2 FogFix
+      - name: Upload APK v15.3 Stable
         uses: actions/upload-artifact@v4
         with:
-          name: PlayTogether-FishBot-v16.2-FOGFIX
+          name: PlayTogether-FishBot-v15.3-STABLE
           path: app/build/outputs/apk/debug/app-debug.apk
